@@ -46,7 +46,8 @@ const Footer = () => {
               height="80"
               loading="lazy"
             />
-            <p className="mt-4 max-w-xs text-sm leading-relaxed text-slate-500">
+            <p className="mt-4 text-sm font-semibold !text-navy">{SITE.motto}</p>
+            <p className="mt-2 max-w-xs text-sm leading-relaxed text-slate-500">
               Personalized one-on-one and group tutoring across all major boards, with flexible schedules that fit your routine.
             </p>
 

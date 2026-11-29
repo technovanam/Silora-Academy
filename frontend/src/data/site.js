@@ -6,6 +6,7 @@
 
 export const SITE = {
   name: "Silora Academy",
+  motto: "Clear Guidance For A Focused Future",
   logo: "https://res.cloudinary.com/dnmvriw3e/image/upload/v1770561256/Logo_qe3dyz.jpg",
   email: "info@siloraacademy.com",
   phone: "+91 9606840892",

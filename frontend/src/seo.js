@@ -56,6 +56,7 @@ export const organizationLd = {
   "@id": ORG_ID,
   name: SITE.name,
   alternateName: ["Silora", "Silora Academy Online Tutoring"],
+  slogan: SITE.motto,
   url: `${SITE_URL}/`,
   logo: SITE.logo,
   image: OG_IMAGE,
