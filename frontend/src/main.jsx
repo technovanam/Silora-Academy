@@ -15,6 +15,8 @@ const Contact = lazyPage(() => import('./pages/Contact.jsx'));
 const BookDemo = lazyPage(() => import('./pages/BookDemo.jsx'));
 const JoinTutor = lazyPage(() => import('./pages/JoinTutor.jsx'));
 const PortalApp = lazyPage(() => import('./portal/PortalApp.jsx'));
+const NotFound = lazyPage(() => import('./pages/NotFound.jsx'));
+import Seo from './components/Seo.jsx';
 import './index.css';
 
 // ============================================================
@@ -41,7 +43,7 @@ function AppRoutes() {
         <Route path="contact" element={<Contact />} />
         <Route path="book-demo" element={<BookDemo />} />
         <Route path="join-tutor" element={<JoinTutor />} />
-        {/* You can add a 404 Not Found page here later */}
+        <Route path="*" element={<NotFound />} />
       </Route>
       {/* Learning portal (admin / teacher / student) */}
       <Route
@@ -56,9 +58,17 @@ function AppRoutes() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+// Pages pre-rendered at build time (scripts/prerender.mjs) already show their content.
+// Load that page's code first so React swaps in identical content with no loading flash.
+const PRERENDERED = { '/about': About, '/services': Services, '/contact': Contact, '/book-demo': BookDemo, '/join-tutor': JoinTutor };
+const rootEl = document.getElementById('root');
+const path = window.location.pathname.replace(/\/+$/, '') || '/';
+const ready = rootEl.hasChildNodes() && PRERENDERED[path] ? PRERENDERED[path].preload().catch(() => {}) : Promise.resolve();
+
+ready.then(() => ReactDOM.createRoot(rootEl).render(
   <React.StrictMode>
     <BrowserRouter>
+      <Seo />
       {MAINTENANCE_MODE ? (
         <Routes>
           <Route
@@ -73,4 +83,4 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       )}
     </BrowserRouter>
   </React.StrictMode>
-);
+));

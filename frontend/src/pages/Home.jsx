@@ -9,6 +9,7 @@ import { BOARDS } from "../data/site";
 import { Container, Section, SplitHeading } from "../components/ui/Section";
 import LightHero, { HeroPhoto } from "../components/ui/LightHero";
 import ClassroomShowcase from "../components/home/ClassroomShowcase";
+import FAQ from "../components/home/FAQ";
 import Reveal from "../components/ui/Reveal";
 import CTASection from "../components/ui/CTASection";
 import { btn, cardClass } from "../components/ui/styles";
@@ -110,7 +111,7 @@ const Home = () => {
         eyebrow="#1 Online Tutoring Platform"
         title="Shape your future with the"
         highlight="right knowledge."
-        subtitle="Discover the joy of learning with expert tutors who guide you every step of the way. Build confidence, sharpen skills, and unlock your true potential."
+        subtitle="Personalised online tutoring for Grades 1–12 across CBSE, ICSE, IGCSE, IB and more. Expert tutors guide you every step of the way – build confidence, sharpen skills and unlock your true potential."
         actions={
           <>
             <Link to="/book-demo" className={btn("primary", "lg", "w-full sm:w-auto")}>
@@ -367,7 +368,10 @@ const Home = () => {
         </div>
       </section>
 
-      <div className="pt-16 sm:pt-20 lg:pt-28">
+      {/* ===================== FAQ ===================== */}
+      <FAQ />
+
+      <div>
         <CTASection />
       </div>
     </div>

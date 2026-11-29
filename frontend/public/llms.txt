@@ -1,0 +1,26 @@
+# Silora Academy
+
+> Silora Academy is an online tutoring academy for school students in Grades 1–12. Expert subject tutors teach live one-on-one and small-group classes for CBSE, ICSE, IGCSE, IB, Cambridge, A-Level and State Board students, in India and worldwide. Families can book a free demo class.
+
+## Key facts
+
+- Website: https://siloraacademy.com
+- Classes: live online, one-on-one or small group, with a dedicated tutor per subject
+- Grades: 1–12
+- Boards and curricula: CBSE, ICSE, IGCSE, IB, Cambridge, A-Level, State Board
+- Subjects: Mathematics, Physics, Chemistry, Biology, English & Grammar, Computer Science, Social Studies
+- Services: one-on-one tutoring, small-group classes, board exam preparation, homework help, doubt clearing, language and communication courses, career guidance and counselling
+- Where: online, students can join from anywhere; tutors are available across time zones
+- Free demo class: share grade, board and subjects in a short form; Silora matches a subject expert and the student tries a class before committing
+- Learning portal: every student gets a login (shared with parents) with one-click class links, class recordings, notes and worksheets, attendance, lesson progress, reminders and announcements
+- Founder & CEO: Sameeha
+- Contact: phone / WhatsApp +91 9606840892, email info@siloraacademy.com
+
+## Pages
+
+- [Home](https://siloraacademy.com/): overview, how to start, frequently asked questions
+- [Services](https://siloraacademy.com/services): tutoring formats and specialised services
+- [Book a free demo](https://siloraacademy.com/book-demo): request a free trial class
+- [About](https://siloraacademy.com/about): mission, vision, teaching approach and team
+- [Contact](https://siloraacademy.com/contact): phone, WhatsApp, email and enquiry form
+- [Join as a tutor](https://siloraacademy.com/join-tutor): apply to teach with Silora Academy

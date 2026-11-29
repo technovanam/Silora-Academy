@@ -1,42 +1,28 @@
-# robots.txt for siloraacademy.com Tutors
-# https://siloraacademy.comtutor.com/robots.txt
+# robots.txt – https://siloraacademy.com
+# Public pages are open to every search engine and AI assistant.
+# The learning portal, demo-class links and the API are private.
 
-# Allow all search engines to crawl the entire site
 User-agent: *
 Allow: /
+Disallow: /portal
+Disallow: /demo/
+Disallow: /api/
 
-# Disallow crawling of specific paths (if any)
-# Disallow: /admin/
-# Disallow: /private/
-
-# Sitemap location
-Sitemap: https://siloraacademy.comtutor.com/sitemap.xml
-
-# Crawl-delay (optional, in seconds)
-# Crawl-delay: 10
-
-# Specific rules for major search engines
-
-# Google
-User-agent: Googlebot
+# AI assistants and AI search (named so they are clearly welcome)
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
 Allow: /
+Disallow: /portal
+Disallow: /demo/
+Disallow: /api/
 
-# Bing
-User-agent: Bingbot
-Allow: /
-
-# Yahoo
-User-agent: Slurp
-Allow: /
-
-# DuckDuckGo
-User-agent: DuckDuckBot
-Allow: /
-
-# Yandex
-User-agent: Yandex
-Allow: /
-
-# Baidu
-User-agent: Baiduspider
-Allow: /
+Sitemap: https://siloraacademy.com/sitemap.xml

@@ -103,7 +103,7 @@ const TutorApplicationForm = () => {
             <span className={`block truncate text-sm font-medium ${fileName ? "text-emerald-800" : "text-navy"}`}>
               {fileName || "Upload your resume"}
             </span>
-            <span className="block text-[10px] text-slate-400">PDF, DOC or DOCX</span>
+            <span className="block text-xs text-slate-500">PDF, DOC or DOCX</span>
           </span>
           <input
             type="file"

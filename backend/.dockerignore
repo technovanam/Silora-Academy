@@ -1,8 +1,0 @@
-node_modules
-.env
-npm-debug.log
-Dockerfile
-.git
-uploads
-dist
-/.vite

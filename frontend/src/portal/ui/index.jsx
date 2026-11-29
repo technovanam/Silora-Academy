@@ -279,15 +279,76 @@ export function Checkbox({ checked, onChange, label, className }) {
   );
 }
 
+/**
+ * For a box that scrolls sideways: which edges still hide content. Used to fade those
+ * edges so people on phones can see there is more to swipe to.
+ */
+function useScrollEdges(ref) {
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [ref]);
+  return edges;
+}
+
+/** Fade + arrow over the edge of a sideways-scrolling box that hides more content. */
+function EdgeFade({ side, show, from = "from-white", onClick }) {
+  return (
+    <span
+      aria-hidden="true"
+      onClick={onClick}
+      className={cx(
+        "absolute inset-y-0 z-10 flex w-9 items-center bg-gradient-to-r to-transparent transition-opacity",
+        side === "left" ? "left-0 justify-start pl-0.5" : "right-0 -scale-x-100 justify-start pl-0.5",
+        from,
+        show ? "opacity-100" : "opacity-0",
+        (!show || !onClick) && "pointer-events-none"
+      )}
+    >
+      <ChevronLeft className="h-4 w-4 text-slate-400" />
+    </span>
+  );
+}
+
 /** Segmented options (radio chips). */
 export function Segmented({ value, onChange, options, className, size = "md" }) {
+  const ref = useRef(null);
+  const edges = useScrollEdges(ref);
+  // Keep the selected option in view when the row scrolls sideways
+  useEffect(() => {
+    const box = ref.current;
+    const on = box?.querySelector('[aria-pressed="true"]');
+    if (!box || !on) return;
+    if (on.offsetLeft < box.scrollLeft) box.scrollLeft = on.offsetLeft - 24;
+    else if (on.offsetLeft + on.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = on.offsetLeft + on.offsetWidth - box.clientWidth + 24;
+  }, [value]);
+  const nudge = (dir) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.7, behavior: "smooth" });
   return (
-    // One row that scrolls sideways on small screens (never wraps into a lopsided second line)
-    <div className={cx("scrollbar-none inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1", className)}>
+    // One row that scrolls sideways on small screens (never wraps into a lopsided second line);
+    // faded edges show there are more options to swipe to
+    <div className={cx("relative inline-flex max-w-full overflow-hidden rounded-xl bg-slate-100", className)}>
+      <EdgeFade side="left" show={edges.left} from="from-slate-100" onClick={() => nudge(-1)} />
+      <div ref={ref} className="scrollbar-none inline-flex max-w-full gap-1 overflow-x-auto p-1">
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
+          aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
             "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
@@ -300,6 +361,8 @@ export function Segmented({ value, onChange, options, className, size = "md" }) 
           {o.count !== undefined && <span className={cx("rounded-full px-1.5 text-[11px]", value === o.value ? "bg-brand-soft text-[#8a6700]" : "bg-white text-slate-500")}>{o.count}</span>}
         </button>
       ))}
+      </div>
+      <EdgeFade side="right" show={edges.right} from="from-slate-100" onClick={() => nudge(1)} />
     </div>
   );
 }
@@ -709,19 +772,32 @@ export function usePaged(rows, initialSize = 10, sizes = PAGE_SIZES) {
     pager: { page: p, pages, size, count, sizes, onPage: setPage, onSize: setSize },
   };
 }
-export function Table({ columns, rows, rowKey = "id", onRowClick, empty, dense, bleed = false, pageSize, minWidth = "min-w-[640px]" }) {
+export function Table(props) {
+  if (!props.rows?.length) return props.empty || <Empty title="Nothing here yet" />;
+  return <TableInner {...props} />;
+}
+function TableInner({ columns, rows, rowKey = "id", onRowClick, dense, bleed = false, pageSize, minWidth = "min-w-[640px]" }) {
+  const scrollRef = useRef(null);
+  const edges = useScrollEdges(scrollRef);
   const [size, setSize] = useState(pageSize || 0);
   const [page, setPage] = useState(0);
   const count = rows?.length || 0;
   const pages = size ? Math.max(1, Math.ceil(count / size)) : 1;
   // A new filter or search gives a different list: go back to the first page
   useEffect(() => setPage(0), [count, size]);
-  if (!count) return empty || <Empty title="Nothing here yet" />;
   const p = Math.min(page, pages - 1);
   const shown = size ? rows.slice(p * size, p * size + size) : rows;
   return (
     <div className={cx(bleed && "-mx-5 -mb-5 sm:-mx-6 sm:-mb-6")}>
-      <div className="scrollbar-thin overflow-x-auto">
+      {(edges.right || edges.left) && (
+        <p className="flex items-center justify-end gap-1 px-5 pt-2 text-xs text-muted sm:px-6">
+          Swipe the table to see more <ChevronRight className="h-3.5 w-3.5" />
+        </p>
+      )}
+      <div className="relative">
+      <EdgeFade side="left" show={edges.left} />
+      <EdgeFade side="right" show={edges.right} />
+      <div ref={scrollRef} className="scrollbar-thin overflow-x-auto">
         <table className={cx("w-full border-separate border-spacing-0 text-sm", minWidth)}>
           <thead>
             <tr>
@@ -744,6 +820,7 @@ export function Table({ columns, rows, rowKey = "id", onRowClick, empty, dense, 
             ))}
           </tbody>
         </table>
+      </div>
       </div>
       {size > 0 && count > PAGE_SIZES[0] && <Pager page={p} pages={pages} size={size} count={count} onPage={setPage} onSize={setSize} />}
     </div>
