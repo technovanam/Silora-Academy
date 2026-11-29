@@ -90,7 +90,7 @@ const TEAM = [
   {
     name: "Sameeha",
     role: "Founder & CEO",
-    bio: "Enthusiastic about breaking down intricate Physics topics, empowering learners to thrive academically.",
+    bio: "Leads Silora Academy with a vision of personalised, engaging learning that empowers every student to thrive academically and reach their full potential.",
     img: "https://res.cloudinary.com/dnmvriw3e/image/upload/v1764746980/01-removebg-preview_2_lqhbjc.jpg",
     imgClass: "",
   },
@@ -104,7 +104,7 @@ const TEAM = [
   },
   {
     name: "Aneesa Firdous",
-    role: "Head of SST Faculty",
+    role: "SST Faculty Lead",
     bio: "Visionary historian weaving cultural narratives through immersive explorations, sparking critical thinking and lifelong appreciation.",
     img: "https://res.cloudinary.com/dnmvriw3e/image/upload/f_auto,q_auto,w_400/v1764439337/WhatsApp_Image_2025-11-29_at_09.58.43_e4cd9578_axbas2.jpg",
     imgClass: "",
