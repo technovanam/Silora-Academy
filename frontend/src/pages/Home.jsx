@@ -5,7 +5,7 @@ import {
   Video, FolderOpen, ClipboardCheck, BellRing, LogIn, ShieldCheck, BookOpen, TrendingUp, Quote,
 } from "lucide-react";
 import { testimonials } from "../data/testimonials";
-import { BOARDS, SITE } from "../data/site";
+import { BOARDS } from "../data/site";
 import { Container, Section, SplitHeading } from "../components/ui/Section";
 import LightHero, { HeroPhoto } from "../components/ui/LightHero";
 import ClassroomShowcase from "../components/home/ClassroomShowcase";
@@ -108,9 +108,9 @@ const Home = () => {
     <div className="bg-white">
       {/* ===================== HERO (bold centered type) ===================== */}
       <LightHero
-        eyebrow={SITE.motto}
-        title="Shape your future with the"
-        highlight="right knowledge."
+        eyebrow="#1 Online Tutoring Platform"
+        title="Clear Guidance For"
+        highlight="A Focused Future"
         subtitle="Personalised online tutoring for Grades 1–12 across CBSE, ICSE, IGCSE, IB and more. Expert tutors guide you every step of the way – build confidence, sharpen skills and unlock your true potential."
         actions={
           <>
