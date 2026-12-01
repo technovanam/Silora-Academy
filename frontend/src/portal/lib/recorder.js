@@ -4,12 +4,16 @@
 // plus the students speaking) onto a hidden canvas, mixes the sound, records
 // it with the browser's MediaRecorder and uploads it in 4 MiB pieces while
 // the class goes on (a resumable upload created by the API).
+// Like Meet/Zoom, the video also shows how many students are in the class and a
+// short "… joined" / "… left" notice whenever someone comes or goes.
 // ============================================================
 import { drawBoard } from "./board.js";
 
 const W = 1280;
 const H = 720;
 const FPS = 15;
+const NOTICE_MS = 4500; // how long a joined/left notice stays in the video
+const MAX_NOTICES = 4;
 
 // Timers in a worker keep running when the teacher switches to another tab
 function makeTicker(fn) {
@@ -48,7 +52,8 @@ function coverRect(sw, sh, w, h) {
 export class ClassRecorder {
   /**
    * @param getScene () => ({ main:{type:"track",track}|{type:"board",strokes}|{type:"avatar",name},
-   *                        corner: track|null, tiles:[{track,name}], audio:[track], title })
+   *                        corner: track|null, tiles:[{track,name}], audio:[track], title,
+   *                        people:[{id,name,role}] – everyone in the class except the host })
    */
   constructor({ getScene, onState }) {
     this.getScene = getScene;
@@ -61,6 +66,70 @@ export class ClassRecorder {
     this.uploading = false;
     this.state = "idle"; // idle | recording | stopping | done | error
     this.error = null;
+    this.present = null; // id → {name, role} seen in the last frame
+    this.notices = [];
+  }
+
+  // Compare who is in the class with the last frame and queue joined/left notices
+  trackPeople(people) {
+    const now = Date.now();
+    const next = new Map((people || []).map((p) => [p.id, { name: p.name || "Guest", role: p.role }]));
+    if (this.present) {
+      for (const [id, p] of next) if (!this.present.has(id)) this.notices.push({ text: `${p.name} joined`, join: true, until: now + NOTICE_MS });
+      for (const [id, p] of this.present) if (!next.has(id)) this.notices.push({ text: `${p.name} left`, join: false, until: now + NOTICE_MS });
+    } else if (next.size) {
+      // People already in the class when the recording starts
+      this.notices.push({ text: next.size === 1 ? `${[...next.values()][0].name} is in the class` : `${next.size} people in the class`, join: true, until: now + NOTICE_MS });
+    }
+    this.present = next;
+    this.notices = this.notices.filter((n) => n.until > now).slice(-MAX_NOTICES);
+    return [...next.values()].filter((p) => p.role === "student" || p.role === "guest" || !p.role).length;
+  }
+
+  drawPeople(ctx, students) {
+    // Student count, top right (moves down while the teacher's camera sits in that corner)
+    const top = this.cornerShown ? 16 + 144 + 10 : 12;
+    ctx.font = "600 15px system-ui, sans-serif";
+    const text = `${students} ${students === 1 ? "student" : "students"}`;
+    const w = ctx.measureText(text).width + 44;
+    const x = W - w - 12;
+    ctx.fillStyle = "rgba(0,0,0,.55)";
+    this.round(ctx, x, top, w, 30, 15);
+    // two-heads icon
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(x + 15, top + 11, 4, 0, Math.PI * 2);
+    ctx.arc(x + 24, top + 11, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(x + 9, top + 17, 21, 6);
+    ctx.fillText(text, x + 36, top + 20);
+    // Joined/left notices, bottom left, newest at the bottom
+    const now = Date.now();
+    ctx.font = "500 15px system-ui, sans-serif";
+    this.notices.forEach((n, i, all) => {
+      const left = n.until - now;
+      const alpha = Math.min(1, left / 600, (NOTICE_MS - left) / 250);
+      if (alpha <= 0) return;
+      const y = H - 20 - (all.length - i) * 42;
+      const tw = Math.min(380, ctx.measureText(n.text).width) + 42;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "rgba(60,64,67,.95)"; // Meet-style grey card – visible on dark and light video
+      this.round(ctx, 16, y, tw, 34, 8);
+      ctx.fillStyle = n.join ? "#34a853" : "#9aa0a6";
+      ctx.beginPath();
+      ctx.arc(32, y + 17, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.fillText(n.text, 46, y + 22, 380);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  round(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+    ctx.fill();
   }
 
   set(state, error) {
@@ -119,6 +188,7 @@ export class ClassRecorder {
     }
     // Teacher's camera in the corner while presenting
     const cv = sc.corner && this.videoFor(sc.corner);
+    this.cornerShown = !!cv;
     if (cv) this.box(ctx, cv, W - 256 - 16, 16, 256, 144, "");
     // Students speaking along the bottom right
     (sc.tiles || []).forEach((t, i) => {
@@ -140,6 +210,8 @@ export class ClassRecorder {
     ctx.fillRect(12, 12, tw + 20, 28);
     ctx.fillStyle = "#fff";
     ctx.fillText(stamp, 22, 31);
+    // How many students are in the class + who just joined/left
+    this.drawPeople(ctx, this.trackPeople(sc.people));
     this.syncAudio(sc.audio || []);
   }
 

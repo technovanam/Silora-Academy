@@ -25,6 +25,34 @@ import { audit, logActivity, hasPerm } from "../services/core.js";
 import { recordingBytes, storageUsage, storageProvider, clearStorageCache } from "../services/storage.js";
 import { makeSeekable } from "../services/webmSeekable.js";
 import { canAccess } from "./meetings.js";
+import { intervalsOf, mergeIntervals } from "../services/attendance.js";
+
+// Who was in the class while this recording ran, lined up with the video (seconds from
+// its start) – from the classroom's join/leave times. The host (who records) is left out.
+async function attendeesOf(r) {
+  if (!r.meetingId || !r.startedAt) return { attendees: [], studentCount: 0 };
+  const t0 = Date.parse(r.startedAt);
+  const t1 = r.endedAt ? Date.parse(r.endedAt) : r.durationSec ? t0 + r.durationSec * 1000 : Date.now();
+  const qs = await db.collection(C.liveRooms).doc(r.meetingId).collection("people").get();
+  const at = (iso) => Math.max(0, Math.round((Date.parse(iso) - t0) / 1000));
+  const attendees = [];
+  for (const p of listData(qs)) {
+    if (p.id === r.teacherId || p.id === r.startedBy) continue;
+    const clipped = mergeIntervals(intervalsOf(p))
+      .map((i) => ({ from: Math.max(Date.parse(i.from), t0), to: Math.min(Date.parse(i.to), t1) }))
+      .filter((i) => i.to > i.from)
+      .map((i) => ({ from: new Date(i.from).toISOString(), to: new Date(i.to).toISOString() }));
+    if (!clipped.length) continue;
+    attendees.push({
+      name: p.name || "Guest",
+      role: p.role === "guest" ? "student" : p.role || "student",
+      visits: clipped.map((i) => ({ joinedAtSec: at(i.from), leftAtSec: at(i.to), joinedAt: i.from, leftAt: i.to })),
+      totalSec: clipped.reduce((a, i) => a + Math.round((Date.parse(i.to) - Date.parse(i.from)) / 1000), 0),
+    });
+  }
+  attendees.sort((a, b) => a.visits[0].joinedAtSec - b.visits[0].joinedAtSec || a.name.localeCompare(b.name));
+  return { attendees, studentCount: attendees.filter((a) => a.role === "student").length };
+}
 
 const router = Router();
 const GB = 1024 ** 3;
@@ -357,7 +385,7 @@ router.get(
     if (!r.fits) fail(400, "Your recordings storage is full. Delete older recordings to make room for this one.", "no_space");
     await ensureToken(r);
     await logActivity(req, "recording.view", { targetType: "recording", targetId: r.id, summary: `${req.query.download ? "Downloaded" : "Watched"} the recording of "${r.title}"` }).catch(() => {});
-    res.json({ url: playUrl(r), fileName: recName(r) });
+    res.json({ url: playUrl(r), fileName: recName(r), ...(await attendeesOf(r).catch(() => ({ attendees: [], studentCount: 0 }))) });
   })
 );
 
@@ -417,7 +445,7 @@ router.get(
     if (!r || r.status !== "ready" || !r.path) fail(404, "This recording isn't ready");
     await ensureToken(r);
     await audit(req, "recording.view", { targetType: "recording", targetId: snap.id, summary: `Watched the recording of "${r.title}"` }).catch(() => {});
-    res.json({ url: playUrl(r), fileName: recName(r) });
+    res.json({ url: playUrl(r), fileName: recName(r), ...(await attendeesOf(r).catch(() => ({ attendees: [], studentCount: 0 }))) });
   })
 );
 

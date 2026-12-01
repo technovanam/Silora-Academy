@@ -37,7 +37,7 @@ export function AdminRecordings() {
         a.target = "_blank";
         a.rel = "noopener";
         a.click();
-      } else setPlaying({ rec, url: r.url });
+      } else setPlaying({ rec, url: r.url, attendees: r.attendees || [], studentCount: r.studentCount });
     } catch (e) {
       ui.error(e);
     }
@@ -134,7 +134,7 @@ export function AdminRecordings() {
       <Dialog open={!!playing} onClose={() => setPlaying(null)} size="xl" title={playing?.rec.title || ""} subtitle={playing ? `${playing.rec.teacherName} · ${fmtDateTime(playing.rec.startedAt)} · ${dur(playing.rec.durationSec)}` : ""}>
         {playing && (
           <>
-            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} />
+            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} attendees={playing.attendees} studentCount={playing.studentCount} />
           </>
         )}
       </Dialog>

@@ -29,7 +29,7 @@ export function StudentRecordings() {
   const watch = async (rec) => {
     try {
       const r = await api.get(`/recordings/${rec.id}/url`);
-      setPlaying({ rec, url: r.url });
+      setPlaying({ rec, url: r.url, attendees: r.attendees || [], studentCount: r.studentCount });
     } catch (e) {
       ui.error(e);
     }
@@ -189,7 +189,7 @@ export function StudentRecordings() {
       >
         {playing && (
           <>
-            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} />
+            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} attendees={playing.attendees} studentCount={playing.studentCount} />
           </>
         )}
       </Dialog>

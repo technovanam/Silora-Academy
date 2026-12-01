@@ -66,7 +66,7 @@ import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { setGlobalOptions } from "firebase-functions/v2";
 
-const SECRETS = ["SERVICE_ACCOUNT_JSON", "SMTP_PASS", "FILE_TOKEN_SECRET"];
+const SECRETS = ["SERVICE_ACCOUNT_JSON", "SMTP_PASS", "FILE_TOKEN_SECRET", "FILE_ENCRYPTION_KEY"];
 setGlobalOptions({ region: "${REGION}", secrets: SECRETS });
 
 function mapEnv() {

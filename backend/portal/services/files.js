@@ -4,12 +4,17 @@
 // - Optional malware scan through a ClamAV daemon (open source)
 // - Files live in Firebase Storage and are only served through the API,
 //   using short-lived signed links (no public URLs)
+// - Where a file is kept:
+//     video and audio            → Firebase Storage
+//     everything else (PDF, Office, images, text, ZIP) → the database, encrypted
+//     (services/dbFiles.js)
 // ============================================================================
 import net from "net";
 import path from "path";
 import config from "../config.js";
 import { bucket } from "../firebase.js";
 import { fail, signToken } from "../util.js";
+import { putDbFile, dbFileInfo, readDbFile, deleteDbFiles, assertDbSpace } from "./dbFiles.js";
 
 const SIGNATURES = {
   pdf: (b) => b.slice(0, 4).toString() === "%PDF",
@@ -109,17 +114,31 @@ function scanBuffer(buffer) {
   });
 }
 
+/** Video and audio stay in Firebase Storage; every other file goes to the database. */
+const STORAGE_KINDS = new Set(["Video", "Audio"]);
+export function storesInDatabase(originalName) {
+  const rule = MATERIAL_TYPES[path.extname(originalName || "").slice(1).toLowerCase()];
+  return !rule || !STORAGE_KINDS.has(rule[2]);
+}
+
 /** Validate + scan + store. Returns file metadata to save in Firestore. */
 export async function storeUpload(storagePath, file, allowed = MATERIAL_TYPES, maxMb) {
   const info = validateFile(file.buffer, file.originalname, allowed, maxMb);
   const scan = await scanBuffer(file.buffer);
   if (scan.status === "infected") fail(400, "This file was blocked by the malware scanner");
-  await bucket.file(storagePath).save(file.buffer, {
-    contentType: info.contentType,
-    resumable: false,
-    metadata: { metadata: { originalName: safeFileName(file.originalname), scan: scan.status } },
-  });
+  const inDb = !STORAGE_KINDS.has(info.label);
+  if (inDb) {
+    await assertDbSpace(file.buffer.length);
+    await putDbFile(storagePath, file.buffer, { contentType: info.contentType, fileName: safeFileName(file.originalname) });
+  } else {
+    await bucket.file(storagePath).save(file.buffer, {
+      contentType: info.contentType,
+      resumable: false,
+      metadata: { metadata: { originalName: safeFileName(file.originalname), scan: scan.status } },
+    });
+  }
   return {
+    store: inDb ? "database" : "storage",
     path: storagePath,
     fileName: safeFileName(file.originalname),
     contentType: info.contentType,
@@ -130,7 +149,8 @@ export async function storeUpload(storagePath, file, allowed = MATERIAL_TYPES, m
 }
 
 export async function deleteStored(paths) {
-  await Promise.all((paths || []).filter(Boolean).map((p) => bucket.file(p).delete({ ignoreNotFound: true }).catch(() => {})));
+  const list = (paths || []).filter(Boolean);
+  await Promise.all([deleteDbFiles(list), ...list.map((p) => bucket.file(p).delete({ ignoreNotFound: true }).catch(() => {}))]);
 }
 
 /** A link the browser can open directly (valid for a few minutes). */
@@ -141,12 +161,30 @@ export function fileLink({ path: p, fileName, contentType, download }) {
 
 /** Stream a stored file, supporting HTTP Range (needed for video seeking). */
 export async function streamFile(req, res, { p, n, t, d }) {
-  const file = bucket.file(p);
-  const [exists] = await file.exists();
-  if (!exists) fail(404, "File not found");
-  const [meta] = await file.getMetadata();
-  const size = Number(meta.size);
-  const type = t || meta.contentType || "application/octet-stream";
+  // Files in the database are decrypted on the way out; older files may still be in Storage
+  const dbInfo = await dbFileInfo(p);
+  const file = dbInfo ? null : bucket.file(p);
+  let size, storedType;
+  if (dbInfo) {
+    size = dbInfo.size;
+    storedType = dbInfo.contentType;
+  } else {
+    const [exists] = await file.exists();
+    if (!exists) fail(404, "File not found");
+    const [meta] = await file.getMetadata();
+    size = Number(meta.size);
+    storedType = meta.contentType;
+  }
+  const type = t || storedType || "application/octet-stream";
+  const send = async (start, end) => {
+    if (!dbInfo) return file.createReadStream({ start, end }).on("error", () => res.destroy()).pipe(res);
+    try {
+      for await (const part of readDbFile(p, dbInfo, start, end)) if (!res.write(part)) await new Promise((r) => res.once("drain", r));
+      res.end();
+    } catch {
+      res.destroy();
+    }
+  };
   res.setHeader("Content-Type", type);
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Cache-Control", "private, no-store");
@@ -164,9 +202,10 @@ export async function streamFile(req, res, { p, n, t, d }) {
     res.status(206);
     res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
     res.setHeader("Content-Length", end - start + 1);
-    file.createReadStream({ start, end }).on("error", () => res.destroy()).pipe(res);
+    await send(start, end);
   } else {
     res.setHeader("Content-Length", size);
-    file.createReadStream().on("error", () => res.destroy()).pipe(res);
+    if (!size) return res.end();
+    await send(0, size - 1);
   }
 }

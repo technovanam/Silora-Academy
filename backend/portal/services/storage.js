@@ -7,12 +7,17 @@
 //   • class recordings   – at most RECORDING_STORAGE_CAP_GB (default 1 GB)
 //   • other files        – fee/payment proofs, chat files, backups (measured, not capped)
 //   • learning materials – everything that remains: total − recordings cap − other files
+// Documents and images (PDF, Office, pictures, text, ZIP) are NOT in the bucket: they are kept
+// encrypted in the database (services/dbFiles.js) with their own limit, DB_FILES_CAP_GB.
+// Only video and audio go to the bucket.
 // Usage is measured from the files really in the bucket (cached for a minute).
 // Materials are never deleted automatically – only when a teacher/admin deletes one.
 // ============================================================================
 import config from "../config.js";
 import { bucket } from "../firebase.js";
 import { fail } from "../util.js";
+import { dbFilesUsage } from "./dbFiles.js";
+import { storesInDatabase } from "./files.js";
 
 export const GB = 1024 ** 3;
 const AREAS = { recordings: "recordings/", materials: "materials/" };
@@ -40,7 +45,7 @@ async function measure() {
 /** Current usage and limits. `fresh` skips the one-minute cache (after an upload/delete). */
 export async function storageUsage({ fresh = false } = {}) {
   if (!fresh && cache.value && Date.now() - cache.at < 60000) return cache.value;
-  const { used, count } = await measure();
+  const [{ used, count }, database] = await Promise.all([measure(), dbFilesUsage()]);
   const total = config.storageTotalGb * GB;
   const recordingsCap = Math.min(config.recordingStorageCapGb * GB, total);
   const materialsCap = Math.max(0, total - recordingsCap - used.other);
@@ -50,6 +55,7 @@ export async function storageUsage({ fresh = false } = {}) {
     recordings: { usedBytes: used.recordings, capBytes: recordingsCap, files: count.recordings, retentionDays: config.recordingRetentionDays },
     materials: { usedBytes: used.materials, capBytes: materialsCap, files: count.materials, autoDelete: false },
     other: { usedBytes: used.other, files: count.other },
+    database,
     measuredAt: new Date().toISOString(),
   };
   cache = { at: Date.now(), value };
@@ -70,8 +76,9 @@ export async function storageProvider() {
   return { provider: config.useEmulators ? "Firebase Storage emulator (local)" : "Firebase Storage (Google Cloud Storage)", ...bucketInfo };
 }
 
-/** Refuse a material upload that doesn't fit in the materials space. */
-export async function assertMaterialSpace(bytes) {
+/** Refuse a material upload (video/audio – the rest goes to the database) that doesn't fit. */
+export async function assertMaterialSpace(bytes, fileName) {
+  if (fileName && storesInDatabase(fileName)) return; // checked against the database limit when stored
   const u = await storageUsage({ fresh: true });
   if (u.materials.usedBytes + (bytes || 0) > u.materials.capBytes) {
     fail(400, `Learning-materials storage is full (${fmtGb(u.materials.usedBytes)} of ${fmtGb(u.materials.capBytes)} used). Delete old materials or ask the admin for more space.`, "storage_full");

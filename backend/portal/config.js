@@ -70,6 +70,9 @@ export const config = {
   // Each student's "My recordings" library holds up to this much; recordings that
   // don't fit wait until the student deletes older ones
   studentRecordingQuotaGb: num(process.env.STUDENT_RECORDING_QUOTA_GB, 1),
+  // Documents and images are kept encrypted in the database (Firestore), not in the bucket.
+  // Firestore's no-cost allowance is 1 GiB for EVERYTHING in it, so files get at most this much
+  dbFilesCapGb: num(process.env.DB_FILES_CAP_GB, 0.7),
 
   // Email goes out through SMTP (backend/mailer.js)
   mailFrom: process.env.MAIL_FROM || process.env.PORTAL_MAIL_FROM || `Silora Academy <${process.env.MAIL_USER || "info@siloraacademy.com"}>`,

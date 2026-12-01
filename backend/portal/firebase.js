@@ -66,6 +66,8 @@ export const C = {
   activity: "activityLogs",
   audit: "auditLogs",
   settings: "settings",
+  fileBlobs: "fileBlobs", // documents/images, encrypted, in pieces (services/dbFiles.js)
 };
 
-export const BACKUP_COLLECTIONS = Object.values(C);
+// Nightly backups hold the records; the encrypted file pieces are left out (too large for a backup file)
+export const BACKUP_COLLECTIONS = Object.values(C).filter((c) => c !== C.fileBlobs);

@@ -108,7 +108,7 @@ const Home = () => {
     <div className="bg-white">
       {/* ===================== HERO (bold centered type) ===================== */}
       <LightHero
-        eyebrow="#1 Online Tutoring Platform"
+        eyebrow="#1 Online Tutoring Academy"
         title="Clear Guidance For"
         highlight="A Focused Future"
         subtitle="Personalised online tutoring for Grades 1–12 across CBSE, ICSE, IGCSE, IB and more. Expert tutors guide you every step of the way – build confidence, sharpen skills and unlock your true potential."

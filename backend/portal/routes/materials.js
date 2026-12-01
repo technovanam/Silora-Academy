@@ -194,7 +194,7 @@ router.post(
     const scheduled = publishAt && publishAt > nowIso();
 
     const ref = db.collection(C.materials).doc();
-    await assertMaterialSpace(req.file.size);
+    await assertMaterialSpace(req.file.size, req.file.originalname);
     const file = await storeUpload(`materials/${ref.id}/v1-${Date.now()}-${safeFileName(req.file.originalname)}`, req.file, MATERIAL_TYPES, config.maxMaterialMb);
     clearStorageCache();
     const at = nowIso();
@@ -263,7 +263,7 @@ router.post(
     if (!canManage(req.user, m)) fail(404, "Material not found");
     if (!req.file) fail(400, "Choose a file to upload");
     const version = (m.version || 1) + 1;
-    await assertMaterialSpace(req.file.size);
+    await assertMaterialSpace(req.file.size, req.file.originalname);
     const file = await storeUpload(`materials/${m.id}/v${version}-${Date.now()}-${safeFileName(req.file.originalname)}`, req.file, MATERIAL_TYPES, config.maxMaterialMb);
     clearStorageCache();
     const at = nowIso();

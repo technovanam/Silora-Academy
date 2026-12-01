@@ -1025,6 +1025,7 @@ function Room({ data, user, isHost, media, onDone }) {
       corner: presenting && camOn ? eng.cam : null,
       tiles: spk.map((x) => ({ name: x.p?.name || "Student", track: x.p?.camOn ? x.peer?.video.getVideoTracks()[0] : null })),
       audio: [eng.mic, ...others.filter((p) => p.canSpeak).map((p) => eng.peers.get(p.id)?.audio.getAudioTracks()[0])].filter(Boolean),
+      people: others.map((p) => ({ id: p.id, name: p.name, role: p.role })),
     };
   }
 
