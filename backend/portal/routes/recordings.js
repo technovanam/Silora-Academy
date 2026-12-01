@@ -12,8 +12,8 @@
 // library – the academy's copy stays). Each student's library has
 // STUDENT_RECORDING_QUOTA_GB of space. Recordings are deleted
 // automatically RECORDING_RETENTION_DAYS after the class, and a new recording
-// can't start once RECORDING_STORAGE_CAP_GB is used, so storage stays inside
-// the free Firebase allowance.
+// can't start once RECORDING_STORAGE_CAP_GB (default 1 GB) is used. The rest of
+// the bucket is kept for learning materials (services/storage.js).
 // ============================================================================
 import crypto from "crypto";
 import { Router } from "express";
@@ -21,7 +21,9 @@ import config from "../config.js";
 import { db, C, bucket, FieldValue } from "../firebase.js";
 import { ah, fail, nowIso, addDays, listData, getMany, str, plural } from "../util.js";
 import { requireRole, requirePerm } from "../middleware.js";
-import { audit, logActivity } from "../services/core.js";
+import { audit, logActivity, hasPerm } from "../services/core.js";
+import { recordingBytes, storageUsage, storageProvider, clearStorageCache } from "../services/storage.js";
+import { makeSeekable } from "../services/webmSeekable.js";
 import { canAccess } from "./meetings.js";
 
 const router = Router();
@@ -37,9 +39,12 @@ const allowedOrigins = () => {
   return base;
 };
 
+// Space used by recordings: what the bucket really holds (or the database total, whichever is larger)
 async function usedBytes() {
   const list = listData(await db.collection(C.recordings).get());
-  return list.reduce((n, r) => n + (r.size || 0), 0);
+  const fromDb = list.reduce((n, r) => n + (r.size || 0), 0);
+  const fromBucket = await recordingBytes().catch(() => 0);
+  return Math.max(fromDb, fromBucket);
 }
 
 // Recordings made by the old system (before 2026-11-19) keep the file under file.path
@@ -110,7 +115,56 @@ async function finishRecording(id, { durationSec } = {}) {
   };
   await ref.update(fields);
   await db.collection(C.meetings).doc(r.meetingId).update({ hasRecording: true }).catch(() => {});
+  // Give it a length and an index so it can be skipped through (bigger files: the hourly job)
+  if (fields.size <= INLINE_FIX_BYTES) await makeRecordingSeekable(id).catch((e) => console.error("seekable recording", e.message));
   return { ...r, ...fields };
+}
+
+// ---- Seekable recordings ------------------------------------------------------------
+// The browser's recording has no length or index, so players can't jump ahead. Rewrite it
+// once into a normal WebM (same video, nothing re-encoded – services/webmSeekable.js).
+// The new copy is written next to the old one; only when it is complete and the right size
+// does the recording switch to it, and then the old copy is removed.
+const INLINE_FIX_BYTES = 300 * 1024 * 1024;
+const MAX_FIX_TRIES = 3;
+export async function makeRecordingSeekable(id) {
+  const ref = db.collection(C.recordings).doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  const r = norm({ id, ...snap.data() });
+  if (r.status !== "ready" || !r.path || r.seekable || !/\.webm$/i.test(r.path) || (r.seekableTries || 0) >= MAX_FIX_TRIES) return false;
+  const src = bucket.file(r.path);
+  const newPath = r.path.replace(/\.webm$/i, "-seekable.webm");
+  const dst = bucket.file(newPath);
+  const token = crypto.randomUUID();
+  const ws = dst.createWriteStream({ resumable: !config.useEmulators, contentType: "video/webm", metadata: { contentType: "video/webm", metadata: { firebaseStorageDownloadTokens: token } } });
+  const failed = new Promise((_, rej) => ws.on("error", rej));
+  failed.catch(() => {});
+  const write = (b) => Promise.race([failed, new Promise((res, rej) => ws.write(b, (e) => (e ? rej(e) : res())))]);
+  let out;
+  try {
+    out = await makeSeekable(async (start) => src.createReadStream({ start }), write);
+    await Promise.race([failed, new Promise((res) => ws.end(res))]);
+    const [meta] = await dst.getMetadata();
+    if (Number(meta.size) !== out.bytes) throw new Error(`size check failed (${meta.size} ≠ ${out.bytes})`);
+  } catch (e) {
+    ws.destroy();
+    await dst.delete({ ignoreNotFound: true }).catch(() => {});
+    await ref.update({ seekableTries: (r.seekableTries || 0) + 1, seekableError: String(e.message || e).slice(0, 300) });
+    throw e;
+  }
+  await ref.update({ path: newPath, size: out.bytes, token, contentType: "video/webm", seekable: true, seekableAt: nowIso(), seekableError: FieldValue.delete(), ...(out.durationSec > 0 ? { durationSec: out.durationSec } : {}) });
+  await src.delete({ ignoreNotFound: true }).catch(() => {});
+  clearStorageCache();
+  return true;
+}
+
+/** Hourly: make every finished recording seekable (older ones and big ones included). */
+export async function fixRecordings() {
+  const list = listData(await db.collection(C.recordings).where("status", "==", "ready").get()).filter((r) => !r.seekable && (r.seekableTries || 0) < MAX_FIX_TRIES);
+  let n = 0;
+  for (const r of list) if (await makeRecordingSeekable(r.id).catch((e) => console.error("seekable recording", r.id, e.message))) n++;
+  return n;
 }
 
 // ---- Teacher (the host of a running class) ------------------------------------------
@@ -135,6 +189,7 @@ router.post(
     }
     const cap = config.recordingStorageCapGb * GB;
     if ((await usedBytes()) >= cap) fail(400, `Recording storage is full (${config.recordingStorageCapGb} GB). Ask an admin to delete old recordings.`, "storage_full");
+    clearStorageCache();
     const origin = allowedOrigins().has(req.headers.origin) ? req.headers.origin : config.portalUrl;
 
     const ref = db.collection(C.recordings).doc();
@@ -283,6 +338,7 @@ router.get(
           durationSec: r.durationSec || 0,
           size: r.size || 0,
           deleteAt: r.deleteAt,
+          seekable: !!r.seekable,
           status: r.fits ? "ready" : "no_space",
         }))
         .reverse(),
@@ -330,6 +386,7 @@ const shape = (r, n) => ({
   durationSec: r.durationSec || 0,
   size: r.size || 0,
   status: r.status,
+  seekable: !!r.seekable,
   startedByName: r.startedByName || "",
   deleteAt: r.deleteAt,
 });
@@ -342,7 +399,7 @@ router.get(
     let list = listData(await db.collection(C.recordings).get()).map(norm);
     if (req.query.meetingId) list = list.filter((r) => r.meetingId === req.query.meetingId);
     const n = Object.fromEntries(Object.values(await getMany(db, C.users, [...new Set(list.flatMap((r) => [r.teacherId, ...(r.studentIds || [])]))])).map((u) => [u.id, u.name]));
-    const used = list.reduce((s, r) => s + (r.size || 0), 0);
+    const used = Math.max(list.reduce((s, r) => s + (r.size || 0), 0), await recordingBytes().catch(() => 0));
     res.json({
       recordings: list.map((r) => shape(r, n)).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)),
       retentionDays: config.recordingRetentionDays,
@@ -374,8 +431,20 @@ router.delete(
     if (r.status === "recording") fail(400, "This class is still being recorded");
     if (r.path) await bucket.file(r.path).delete({ ignoreNotFound: true }).catch(() => {});
     await ref.delete();
+    clearStorageCache();
     await audit(req, "recording.delete", { targetType: "recording", targetId: ref.id, summary: `Deleted the recording of "${r.title}"` }).catch(() => {});
     res.json({ ok: true });
+  })
+);
+
+// ---- Admin: storage overview (provider, usage, limits) --------------------------------
+router.get(
+  "/admin/storage",
+  requireRole("admin"),
+  ah(async (req, res) => {
+    if (!["recordings", "materials", "settings", "backups"].some((p) => hasPerm(req.user, p))) fail(403, "Your admin account doesn't have access to storage");
+    const [usage, provider] = await Promise.all([storageUsage({ fresh: !!req.query.fresh }), storageProvider()]);
+    res.json({ ...usage, provider });
   })
 );
 

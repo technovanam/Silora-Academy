@@ -11,18 +11,24 @@
 //
 // The host is the class's teacher (or an admin with the classes permission
 // when the teacher isn't there). Students wait until the host lets them in.
+//
+// Scheduled time: a class can be opened from OPEN_EARLY_MIN before its start and
+// ends automatically at its scheduled end (start + duration) – the host's browser
+// ends it on time, and the server ends it on the next check-in or clean-up if not.
+// Before starting a class, the host enters its title (required for recurring
+// classes, whose titles are placeholders until then).
 // ============================================================================
 import { Router } from "express";
 import { db, C } from "../firebase.js";
 import { ah, fail, nowIso, newId, str, listData, getMany } from "../util.js";
-import { canAccess, canSeeAll } from "./meetings.js";
+import { canAccess, canSeeAll, setClassTitle } from "./meetings.js";
 import { logActivity } from "../services/core.js";
 import { finishAbandonedRecordings } from "./recordings.js";
 import { recomputeForMeeting } from "../services/teacherPayments.js";
 
 const router = Router();
 export const OPEN_EARLY_MIN = 15; // the class can be opened this long before the start
-const OPEN_LATE_MIN = 60; // …and until this long after the end
+const timeUp = (m, at = Date.now()) => !!m?.endAt && at >= new Date(m.endAt).getTime();
 export const PING_SEC = 120; // browsers in a class check in this often
 const STALE_MS = 6 * 60 * 1000; // no check-in for this long → treated as gone
 
@@ -44,15 +50,14 @@ const mayHost = (user, m) => (user.role === "teacher" && m.teacherId === user.id
 
 function checkWindow(user, m) {
   if (m.status === "cancelled") fail(400, "This class was cancelled", "cancelled");
-  if (user.role === "admin") return; // admins can open a class at any time
-  const now = Date.now();
+  // The class ends automatically at its scheduled end – no one can open it after that
+  if (timeUp(m)) fail(400, user.role === "admin" ? "The scheduled time of this class is over. To hold it, reschedule it to a new time first." : "The scheduled time of this class is over.", "finished");
+  if (user.role === "admin") return; // admins can open a class early
   const opens = new Date(m.startAt).getTime() - OPEN_EARLY_MIN * 60000;
-  const closes = new Date(m.endAt).getTime() + OPEN_LATE_MIN * 60000;
-  if (now < opens) fail(400, `The class opens ${OPEN_EARLY_MIN} minutes before it starts`, "too_early");
-  if (now > closes) fail(400, "This class has finished", "finished");
+  if (Date.now() < opens) fail(400, `The class opens ${OPEN_EARLY_MIN} minutes before it starts`, "too_early");
 }
 
-const meetingInfo = (m, teacherName) => ({ id: m.id, title: m.title, subject: m.subject || "", teacherName, startAt: m.startAt, endAt: m.endAt, isDemo: !!m.isDemo });
+const meetingInfo = (m, teacherName) => ({ id: m.id, title: m.title, titlePending: !!m.titlePending, subject: m.subject || "", teacherName, startAt: m.startAt, endAt: m.endAt, durationMin: m.durationMin || null, isDemo: !!m.isDemo });
 
 // Every stretch of time in the class is kept as its own interval {from, to}, so a
 // network drop and rejoin shows as two intervals (services/attendance.js merges them)
@@ -124,6 +129,13 @@ router.post(
     const room = (await ref.get()).data() || null;
     const live = room?.status === "live";
     const host = mayHost(req.user, m) && (req.user.role === "teacher" || !live || room.hostId === req.user.id);
+    // The host names the class before it starts (a recurring class must get its real title)
+    if (host && !m.isDemo) {
+      const typed = str(req.body?.title, 120);
+      if (typed && typed !== m.title) m.title = await setClassTitle(m, typed, req.user);
+      else if (typed && m.titlePending) await setClassTitle(m, typed, req.user);
+      else if (m.titlePending && !live) fail(400, "Enter the title of today's class before you start it", "title_required");
+    }
     const meRef = peopleOf(m.id).doc(req.user.id);
     const me = (await meRef.get()).data() || {};
     const base = { uid: req.user.id, name: displayName(req.user), role: req.user.role };
@@ -255,11 +267,16 @@ router.post(
   ah(async (req, res) => {
     const m = await loadMeeting(req);
     const room = (await roomRef(m.id).get()).data();
+    // Scheduled time over: end the class for everyone (the host's browser normally does this)
+    if (room?.status === "live" && timeUp(m)) {
+      await endAtScheduledTime(m);
+      return res.json({ status: "ended", reason: "time_up", me: null });
+    }
     const ref = peopleOf(m.id).doc(req.user.id);
     const p = (await ref.get()).data();
     if (p?.status === "in") await ref.update({ lastSeenAt: nowIso() });
     if (room?.status === "live" && room.hostId === req.user.id) await sweepStale(m.id);
-    res.json({ status: room?.status || "idle", me: p?.status || null });
+    res.json({ status: room?.status || "idle", me: p?.status || null, endAt: m.endAt });
   })
 );
 
@@ -284,9 +301,10 @@ router.post(
   "/meetings/:id/live/end",
   ah(async (req, res) => {
     const { m } = await loadAsHost(req);
+    const auto = !!req.body?.timeUp && timeUp(m, Date.now() + 60000);
     await endRoom(m.id);
-    await db.collection(C.meetings).doc(m.id).update({ liveEndedAt: nowIso(), hadLiveClass: true }).catch(() => {});
-    await logActivity(req, "class.live_end", { targetType: "meeting", targetId: m.id, summary: `Ended the live class "${m.title}"` });
+    await db.collection(C.meetings).doc(m.id).update({ liveEndedAt: nowIso(), hadLiveClass: true, ...(auto ? { autoEnded: true } : {}) }).catch(() => {});
+    await logActivity(req, "class.live_end", { targetType: "meeting", targetId: m.id, summary: auto ? `"${m.title}" ended at its scheduled time` : `Ended the live class "${m.title}"` });
     res.json({ ok: true });
   })
 );
@@ -312,15 +330,28 @@ router.get(
   })
 );
 
-// ---- Scheduled clean-up: end classes left open long after their end time -----------
+// The scheduled duration is over: end the room and mark the class as held + auto-ended
+export async function endAtScheduledTime(m) {
+  const room = (await roomRef(m.id).get()).data();
+  if (room?.status !== "live") return false;
+  await endRoom(m.id, m.endAt < nowIso() ? m.endAt : nowIso());
+  await db.collection(C.meetings).doc(m.id).update({ liveEndedAt: nowIso(), ...(m.isDemo ? {} : { hadLiveClass: true }), autoEnded: true }).catch(() => {});
+  await logActivity(null, "class.live_end", { actor: { id: null, name: "System", role: "system" }, targetType: "meeting", targetId: m.id, summary: `"${m.title}" ended automatically at its scheduled time` });
+  return true;
+}
+
+// ---- Scheduled clean-up: end classes whose scheduled time is over -------------------
 export async function closeForgottenRooms() {
   const live = listData(await db.collection(C.liveRooms).where("status", "==", "live").get());
   let n = 0;
   for (const r of live) {
-    const m = (await db.collection(C.meetings).doc(r.id).get()).data();
-    const endBy = m ? new Date(m.endAt).getTime() + 2 * 3600000 : 0;
-    if (Date.now() > endBy) {
+    const snap = await db.collection(C.meetings).doc(r.id).get();
+    const m = snap.exists ? { id: snap.id, ...snap.data() } : null;
+    if (!m) {
       await endRoom(r.id);
+      n++;
+    } else if (timeUp(m)) {
+      await endAtScheduledTime(m);
       n++;
     } else await sweepStale(r.id);
   }

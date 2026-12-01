@@ -4,7 +4,9 @@
 //    (scheduled vs held classes, students), enters the amount actually paid,
 //    uploads the payment proof and clicks "Mark as paid". A paid record can be
 //    corrected later with a reason (history keeps the original).
-//  • Teacher: sees only their own records, amounts and proof.
+//  • Teacher: sees only their own records, amounts and proof, and confirms
+//    "payment received" – the admins are notified and see the confirmation.
+//    Teachers never see anything about the students' fee payments.
 // See services/teacherPayments.js for how records are kept up to date.
 // ============================================================================
 import { Router } from "express";
@@ -13,7 +15,8 @@ import multer from "multer";
 import { db, C } from "../firebase.js";
 import { ah, fail, nowIso, str, listData, getMany, toCsv, localDateOf } from "../util.js";
 import { requireRole, requirePerm } from "../middleware.js";
-import { audit } from "../services/core.js";
+import { audit, logActivity } from "../services/core.js";
+import { notify, notifyAdmins } from "../services/notify.js";
 import { storeUpload, fileLink, MATERIAL_TYPES } from "../services/files.js";
 import { recomputeAll, notifyTeacherPaid, recomputeSession } from "../services/teacherPayments.js";
 
@@ -49,8 +52,10 @@ function shape(p, { admin } = {}) {
     note: p.note || "",
     paidAt: p.paidAt || null,
     paidEarly: !!p.paidEarly,
+    // The teacher confirmed they received the money
+    receivedConfirmedAt: p.status === "paid" ? p.receivedConfirmedAt || null : null,
     proof: proofOut(p.proof),
-    ...(admin ? { paidByName: p.paidByName || null, history: [...(p.history || [])].reverse(), notifications: [...(p.notifications || [])].reverse() } : { history: (p.history || []).filter((h) => ["status_due", "paid", "corrected"].includes(h.action)).map((h) => ({ at: h.at, action: h.action })).reverse() }),
+    ...(admin ? { paidByName: p.paidByName || null, history: [...(p.history || [])].reverse(), notifications: [...(p.notifications || [])].reverse() } : { history: (p.history || []).filter((h) => ["status_due", "paid", "corrected", "received_confirmed"].includes(h.action)).map((h) => ({ at: h.at, action: h.action })).reverse() }),
   };
 }
 
@@ -78,7 +83,12 @@ router.get(
     list = list.filter((p) => sessions[p.sessionId] && (req.query.all || sessions[p.sessionId].status !== "archived"));
     if (req.query.sessionId) list = list.filter((p) => p.sessionId === req.query.sessionId);
     if (req.query.teacherId) list = list.filter((p) => p.teacherId === req.query.teacherId);
-    const counts = { pending: list.filter((p) => p.status === "pending").length, due: list.filter((p) => p.status === "due").length, paid: list.filter((p) => p.status === "paid").length };
+    const counts = {
+      pending: list.filter((p) => p.status === "pending").length,
+      due: list.filter((p) => p.status === "due").length,
+      paid: list.filter((p) => p.status === "paid").length,
+      awaitingConfirmation: list.filter((p) => p.status === "paid" && !p.receivedConfirmedAt).length,
+    };
     if (req.query.status) list = list.filter((p) => p.status === req.query.status);
     const rank = { due: 0, pending: 1, paid: 2 };
     list.sort((a, b) => rank[a.status] - rank[b.status] || (b.sessionStartDate || "").localeCompare(a.sessionStartDate || "") || a.teacherName.localeCompare(b.teacherName));
@@ -98,6 +108,7 @@ router.get(
           { label: "Reference", key: "reference" },
           { label: "Recorded by", key: "paidByName" },
           { label: "Recorded at", key: "paidAt" },
+          { label: "Teacher confirmed receipt", value: (p) => (p.status === "paid" ? p.receivedConfirmedAt || "not yet" : "") },
         ])
       );
     }
@@ -178,7 +189,15 @@ router.post(
     if ("note" in req.body) update.note = data.note;
     if (req.file) update.proof = await storeUpload(`payments/teachers/${p.sessionId}/${p.teacherId}/${Date.now()}-${req.file.originalname}`.replace(/[^\w./-]+/g, "_"), req.file, PROOF_TYPES, MAX_PROOF_MB);
     const before = { amount: p.amount, paidOn: p.paidOn, reference: p.reference, proof: p.proof?.fileName };
-    await ref.update({ ...update, history: [...(p.history || []), { at, by: req.user.id, byName: req.user.name, action: "corrected", reason, before }].slice(-100) });
+    // The details changed, so the teacher confirms the (corrected) payment again
+    await ref.update({ ...update, receivedConfirmedAt: null, notifications: [...(p.notifications || []), { at, type: "corrected", to: "teacher" }].slice(-50), history: [...(p.history || []), { at, by: req.user.id, byName: req.user.name, action: "corrected", reason, before }].slice(-100) });
+    await notify([p.teacherId], {
+      type: "teacher_payment_paid",
+      title: "Payment record updated",
+      body: `The academy corrected your payment record for ${p.sessionName}${p.studentName ? ` (${p.studentName})` : ""}. Please check it and confirm you received it.`,
+      link: "/portal/teacher/payments",
+      refId: req.params.id,
+    });
     await audit(req, "teacher_payment.correct", { targetType: "teacherPayment", targetId: req.params.id, summary: `Corrected ${p.teacherName}'s payment record for "${p.sessionName}"`, meta: { reason, before, after: { amount: update.amount, paidOn: update.paidOn, reference: update.reference, proof: update.proof?.fileName } } });
     res.json({ ok: true });
   })
@@ -197,7 +216,7 @@ router.post(
     const at = nowIso();
     const status = p.scheduledClasses && p.conductedClasses >= p.scheduledClasses ? "due" : "pending";
     const before = { amount: p.amount, paidOn: p.paidOn, reference: p.reference, proof: p.proof?.fileName, paidByName: p.paidByName };
-    await ref.update({ status, amount: null, paidOn: null, reference: "", note: "", proof: null, paidAt: null, paidBy: null, paidByName: null, paidEarly: false, updatedAt: at, history: [...(p.history || []), { at, by: req.user.id, byName: req.user.name, action: "unpaid", reason, before }].slice(-100) });
+    await ref.update({ status, amount: null, paidOn: null, reference: "", note: "", proof: null, paidAt: null, paidBy: null, paidByName: null, paidEarly: false, receivedConfirmedAt: null, updatedAt: at, history: [...(p.history || []), { at, by: req.user.id, byName: req.user.name, action: "unpaid", reason, before }].slice(-100) });
     await audit(req, "teacher_payment.unpay", { targetType: "teacherPayment", targetId: req.params.id, summary: `Undid the payment to ${p.teacherName} for "${p.sessionName}"`, meta: { reason, before } });
     await recomputeSession(p.sessionId).catch(() => {});
     res.json({ ok: true, status });
@@ -214,6 +233,38 @@ router.get(
     const list = listData(await db.collection(C.teacherPayments).where("teacherId", "==", req.user.id).get()).filter((p) => !p.removed);
     list.sort((a, b) => (b.sessionStartDate || "").localeCompare(a.sessionStartDate || ""));
     res.json({ payments: list.map((p) => shape(p)) });
+  })
+);
+
+// The teacher confirms the academy's payment reached them → the admins are told
+router.post(
+  "/teacher/payments/:id/confirm-received",
+  requireRole("teacher"),
+  ah(async (req, res) => {
+    const ref = db.collection(C.teacherPayments).doc(req.params.id);
+    const p = (await ref.get()).data();
+    if (!p || p.removed || p.teacherId !== req.user.id) fail(404, "Payment record not found");
+    if (p.status !== "paid") fail(400, "The academy hasn't recorded this payment yet");
+    if (p.receivedConfirmedAt) return res.json({ ok: true, receivedConfirmedAt: p.receivedConfirmedAt });
+    const at = nowIso();
+    await ref.update({
+      receivedConfirmedAt: at,
+      updatedAt: at,
+      notifications: [...(p.notifications || []), { at, type: "received_confirmed", to: "admins" }].slice(-50),
+      history: [...(p.history || []), { at, by: req.user.id, byName: req.user.name, action: "received_confirmed", amount: p.amount }].slice(-100),
+    });
+    await notifyAdmins(
+      {
+        type: "teacher_payment_received",
+        title: `Payment received: ${p.teacherName}`,
+        body: `${p.teacherName} confirmed receiving ${p.amount ? `₹${Number(p.amount).toLocaleString("en-IN")}` : "the payment"} for ${p.sessionName}${p.studentName ? ` (${p.studentName})` : ""}.`,
+        link: `/portal/admin/teacher-payments?pay=${req.params.id}`,
+        refId: req.params.id,
+      },
+      "teacherPayments"
+    );
+    await logActivity(req, "teacher_payment.received", { targetType: "teacherPayment", targetId: req.params.id, summary: `Confirmed receiving the payment for "${p.sessionName}"` });
+    res.json({ ok: true, receivedConfirmedAt: at });
   })
 );
 

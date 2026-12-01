@@ -235,7 +235,8 @@ router.get(
     const list = listData(await db.collection(C.sessions).where("teacherId", "==", req.user.id).get()).filter((s) => s.studentId && ["active", "completed"].includes(s.status));
     const meetings = listData(await db.collection(C.meetings).where("teacherId", "==", req.user.id).get());
     list.sort((a, b) => (a.startDate < b.startDate ? 1 : -1));
-    res.json({ sessions: list.map((s) => shape(s, meetings)) });
+    // Teachers never see anything about the student's fee (instructions, status)
+    res.json({ sessions: list.map((s) => ({ ...shape(s, meetings), paymentInstructions: undefined })) });
   })
 );
 

@@ -24,6 +24,9 @@ const TYPE_LABELS = {
   message: "New message",
   material_uploaded: "Material uploaded by a teacher",
   class_scheduled_admin: "Class scheduled by a teacher",
+  teacher_payment_due: "Teacher payment due",
+  teacher_payment_paid: "Payment recorded",
+  teacher_payment_received: "Teacher confirmed payment received",
   account: "Account",
 };
 

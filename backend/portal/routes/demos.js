@@ -30,7 +30,7 @@ import { assertNoClash } from "./meetings.js";
 
 export const DEMO_STATUSES = ["new", "scheduled", "completed", "no_show", "cancelled", "converted"];
 const OPEN_EARLY_MIN = 15; // same window as every class (routes/live.js)
-const OPEN_LATE_MIN = 60;
+const OPEN_LATE_MIN = 0; // classes end automatically at their scheduled end (routes/live.js)
 const ref = (id) => db.collection(C.demoRequests).doc(id);
 const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "Student";
 const newToken = () => crypto.randomBytes(24).toString("base64url");

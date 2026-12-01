@@ -1,7 +1,8 @@
 // ============================================================
 // TEACHER PAYMENT RECORDS – the portal never pays anyone.
 // The academy pays teachers outside the portal; an admin records the amount
-// actually paid, uploads the proof and marks it as paid.
+// actually paid, uploads the proof and marks it as paid; the teacher then confirms
+// they received it (the admins are notified). Teachers never see student fees.
 //  • AdminTeacherPayments  /portal/admin/teacher-payments
 //  • TeacherPayments       /portal/teacher/payments
 // ============================================================
@@ -18,6 +19,13 @@ export const TP_STATUS = {
   paid: { tone: "green", label: "Paid" },
 };
 const TpBadge = ({ status }) => <Badge tone={TP_STATUS[status]?.tone}>{TP_STATUS[status]?.label || status}</Badge>;
+// Paid records: has the teacher confirmed the money reached them?
+const Receipt = ({ p, teacher }) =>
+  p.status !== "paid" ? null : p.receivedConfirmedAt ? (
+    <span className="text-[11px] font-medium text-emerald-700">✓ received{teacher ? "" : " (teacher confirmed)"}</span>
+  ) : (
+    <span className="text-[11px] font-medium text-amber-700">{teacher ? "please confirm receipt" : "awaiting teacher's confirmation"}</span>
+  );
 const money = (n) => (n === null || n === undefined ? "—" : `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 const day = (d) => (d ? fmtDate(`${d}T12:00:00`) : "—");
 const NOT_A_PAYMENT = "The portal doesn't send money. Pay the teacher the usual way, then record the amount and upload the proof here.";
@@ -186,6 +194,11 @@ function PaymentDetail({ id, onClose, onChanged }) {
           ) : p.status === "paid" ? (
             <Card>
               <CardTitle icon={Wallet} title="Payment recorded" subtitle={`${money(p.amount)} on ${day(p.paidOn)}${p.reference ? ` · Ref ${p.reference}` : ""}${p.paidByName ? ` · recorded by ${p.paidByName}` : ""}`} action={<span className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setMode("undo")}>Undo payment</Button><Button size="sm" variant="outline" icon={Pencil} onClick={() => setMode("correct")}>Correct</Button></span>} />
+              {p.receivedConfirmedAt ? (
+                <Notice tone="success" className="mb-3">{p.teacherName} confirmed receiving this payment on {fmtDateTime(p.receivedConfirmedAt)}.</Notice>
+              ) : (
+                <Notice tone="warn" className="mb-3">Waiting for {p.teacherName} to confirm they received it. You'll get a notification when they do.</Notice>
+              )}
               {p.note && <p className="mb-3 text-sm text-slate-600">{p.note}</p>}
               <ProofLink proof={p.proof} />
             </Card>
@@ -222,7 +235,7 @@ function PaymentDetail({ id, onClose, onChanged }) {
               {p.history.map((h, i) => (
                 <li key={i}>
                   {fmtDateTime(h.at)} – {h.byName ? `${h.byName}: ` : ""}
-                  {{ created: "Record created", status_due: "All classes held – payment due", status_pending: "Back to pending", paid: `Marked as paid (${money(h.amount)})${h.early ? " early" : ""}`, corrected: `Corrected – ${h.reason}`, unpaid: `Payment undone – ${h.reason}`, removed_from_session: "Teacher removed from the session", session_archived: "Session archived" }[h.action] || h.action.replace(/_/g, " ")}
+                  {{ created: "Record created", status_due: "All classes held – payment due", status_pending: "Back to pending", paid: `Marked as paid (${money(h.amount)})${h.early ? " early" : ""}`, received_confirmed: "Teacher confirmed the payment was received", corrected: `Corrected – ${h.reason}`, unpaid: `Payment undone – ${h.reason}`, removed_from_session: "Teacher removed from the session", session_archived: "Session archived" }[h.action] || h.action.replace(/_/g, " ")}
                   {h.conducted !== undefined ? ` · ${h.conducted}/${h.scheduled} held` : ""}
                 </li>
               ))}
@@ -254,10 +267,11 @@ export function AdminTeacherPayments() {
       <ErrorBox error={error} onRetry={reload} />
       {loading && !data ? <Loading /> : data && (
         <>
-          <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
+          <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <StatCard icon={AlertTriangle} label="Payment due" value={data.counts.due} tone="gold" onClick={() => setStatus("due")} />
             <StatCard icon={Clock} label="Pending (classes still to hold)" value={data.counts.pending} tone="blue" onClick={() => setStatus("pending")} />
-            <StatCard icon={CheckCircle2} label="Paid" value={data.counts.paid} tone="green" onClick={() => setStatus("paid")} />
+            <StatCard icon={CheckCircle2} label="Paid" value={data.counts.paid} hint={data.counts.paid ? `${data.counts.paid - (data.counts.awaitingConfirmation || 0)} confirmed by the teacher` : ""} tone="green" onClick={() => setStatus("paid")} />
+            <StatCard icon={Info} label="Awaiting teacher's confirmation" value={data.counts.awaitingConfirmation || 0} tone="violet" onClick={() => setStatus("paid")} />
           </div>
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <Segmented value={status} onChange={setStatus} options={[{ value: "all", label: "All" }, { value: "due", label: "Payment due", count: data.counts.due || undefined }, { value: "pending", label: "Pending" }, { value: "paid", label: "Paid" }]} />
@@ -275,7 +289,7 @@ export function AdminTeacherPayments() {
                 { key: "sessionName", label: "Session", render: (p) => <span>{p.sessionName}<span className="block text-xs text-muted">{day(p.sessionStartDate)} – {day(p.sessionEndDate)}</span></span> },
                 { key: "studentName", label: "Student", render: (p) => (p.studentName ? <span>{p.studentName}{p.studentCode && <span className="block text-xs text-muted">{p.studentCode}</span>}</span> : `${p.studentCount} students`) },
                 { key: "classes", label: "Classes held", render: (p) => <ClassesBar p={p} /> },
-                { key: "status", label: "Status", render: (p) => <span className="flex flex-col items-start gap-0.5"><TpBadge status={p.status} />{p.paidEarly && <span className="text-[11px] text-amber-700">paid early</span>}</span> },
+                { key: "status", label: "Status", render: (p) => <span className="flex flex-col items-start gap-0.5"><TpBadge status={p.status} />{p.paidEarly && <span className="text-[11px] text-amber-700">paid early</span>}<Receipt p={p} /></span> },
                 { key: "amount", label: "Paid", render: (p) => (p.status === "paid" ? <span className="whitespace-nowrap">{money(p.amount)}<span className="block text-xs text-muted">{day(p.paidOn)}</span></span> : "—") },
               ]}
             />
@@ -311,10 +325,25 @@ const STATUS_HINT = {
   due: "All classes held – the academy has been notified",
   paid: "Payment recorded by the academy",
 };
+const BLANK = {};
 const Label = ({ children }) => <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{children}</p>;
 
-function TeacherPaymentDetail({ p, onClose }) {
+function TeacherPaymentDetail({ p, onClose, onChanged }) {
+  const ui = useUi();
+  const [busy, setBusy] = useState(false);
   if (!p) return null;
+  const confirmReceived = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/teacher/payments/${p.id}/confirm-received`, BLANK);
+      ui.toast("Thank you – the academy has been told you received it");
+      onChanged();
+    } catch (e) {
+      ui.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
   const facts = [
     ["Student", p.studentName ? `${p.studentName}${p.studentCode ? ` · ${p.studentCode}` : ""}` : plural(p.studentCount, "student")],
     ["Session period", `${day(p.sessionStartDate)} – ${day(p.sessionEndDate)}`],
@@ -362,6 +391,17 @@ function TeacherPaymentDetail({ p, onClose }) {
             <ProofLink proof={p.proof} compact />
           </div>
         )}
+        {p.status === "paid" &&
+          (p.receivedConfirmedAt ? (
+            <Notice tone="success">You confirmed receiving this payment on {fmtDateTime(p.receivedConfirmedAt)}.</Notice>
+          ) : (
+            <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center">
+              <p className="flex-1 text-sm text-amber-900">Check the amount and the proof. Once the money has reached you, confirm it so the academy knows.</p>
+              <Button icon={CheckCircle2} loading={busy} onClick={confirmReceived}>
+                I received this payment
+              </Button>
+            </div>
+          ))}
       </div>
     </Dialog>
   );
@@ -417,7 +457,12 @@ export function TeacherPayments() {
 
   return (
     <>
-      <PageHeader title="My payments" subtitle="One record per student and subject session. A payment becomes due once all its scheduled classes are held; the academy pays you outside the portal and records it here." />
+      <PageHeader title="My payments" subtitle="One record per student and subject session. A payment becomes due once all its scheduled classes are held; the academy pays you outside the portal, records it here with the proof, and you confirm you received it." />
+      {all.some((p) => p.status === "paid" && !p.receivedConfirmedAt) && (
+        <Notice tone="warn" className="mb-5">
+          {plural(all.filter((p) => p.status === "paid" && !p.receivedConfirmedAt).length, "payment")} recorded by the academy {all.filter((p) => p.status === "paid" && !p.receivedConfirmedAt).length === 1 ? "is" : "are"} waiting for you to confirm you received {all.filter((p) => p.status === "paid" && !p.receivedConfirmedAt).length === 1 ? "it" : "them"}. Open the record and tap “I received this payment”.
+        </Notice>
+      )}
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard icon={Wallet} label="Received" value={money(total)} hint={`${plural(paid.length, "payment")} recorded`} tone="gold" />
@@ -464,6 +509,7 @@ export function TeacherPayments() {
                       <span className="flex-1"><ClassesBar p={p} /></span>
                       {p.status === "paid" && <span className="text-sm font-semibold text-navy">{money(p.amount)}</span>}
                     </span>
+                    <Receipt p={p} teacher />
                   </button>
                 </li>
               ))}
@@ -479,7 +525,7 @@ export function TeacherPayments() {
                   { key: "session", label: "Subject / session", render: (p) => <span><b className="text-navy">{p.subject || p.sessionName}</b>{p.sessionNumber && <span className="block text-xs text-muted">Session {p.sessionNumber}</span>}</span> },
                   { key: "period", label: "Period", render: (p) => <span className="whitespace-nowrap text-sm text-slate-600">{day(p.sessionStartDate)} – {day(p.sessionEndDate)}</span> },
                   { key: "classes", label: "Classes held", render: (p) => <ClassesBar p={p} /> },
-                  { key: "status", label: "Status", render: (p) => <span className="flex flex-col items-start gap-0.5"><TpBadge status={p.status} />{p.paidEarly && <span className="text-[11px] text-amber-700">paid early</span>}</span> },
+                  { key: "status", label: "Status", render: (p) => <span className="flex flex-col items-start gap-0.5"><TpBadge status={p.status} />{p.paidEarly && <span className="text-[11px] text-amber-700">paid early</span>}<Receipt p={p} teacher /></span> },
                   { key: "amount", label: "Amount", headClass: "text-right", className: "text-right", render: (p) => (p.status === "paid" ? <span className="whitespace-nowrap"><b className="text-navy">{money(p.amount)}</b><span className="block text-xs text-muted">{day(p.paidOn)}</span></span> : <span className="text-slate-400">—</span>) },
                   { key: "open", label: <span className="sr-only">Details</span>, headClass: "w-24", render: (p) => <Button size="xs" variant="outline" onClick={(e) => { e.stopPropagation(); setOpenId(p.id); }}>View</Button> },
                 ]}
@@ -490,7 +536,7 @@ export function TeacherPayments() {
         )}
       </Card>
 
-      <TeacherPaymentDetail p={all.find((x) => x.id === openId)} onClose={() => setOpenId(null)} />
+      <TeacherPaymentDetail p={all.find((x) => x.id === openId)} onClose={() => setOpenId(null)} onChanged={() => reload(true)} />
     </>
   );
 }

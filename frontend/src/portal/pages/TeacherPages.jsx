@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, BookOpen, CalendarClock, CalendarDays, CheckCircle2, ClipboardList, FolderOpen, GraduationCap, List, Megaphone, MoreHorizontal,
-  Pencil, Plus, Trash2, TrendingUp, ArrowRight,
+  Pencil, PenLine, Plus, Trash2, TrendingUp, ArrowRight,
 } from "lucide-react";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
@@ -12,7 +12,7 @@ import {
   Avatar, Badge, Button, Card, CardTitle, Dialog, Empty, ErrorBox, Field, IconButton, Input, Loading, Menu, Notice, PageHeader, Progress, SearchInput,
   Segmented, Select, StatCard, Textarea, cx, useAsync, useUi,
 } from "../ui/index.jsx";
-import { ClassDetailDialog, ClassFormDialog, ClassRow, JoinButton, RequestDialog, WeekCalendar, mondayOf, useNow } from "../components/classes.jsx";
+import { ClassDetailDialog, ClassFormDialog, ClassRow, ClassTitleDialog, JoinButton, RequestDialog, WeekCalendar, mondayOf, useNow } from "../components/classes.jsx";
 import { MaterialsManager } from "../components/materials.jsx";
 
 // ---- Dashboard -----------------------------------------------------------------------
@@ -53,7 +53,7 @@ export function TeacherDashboard() {
           <CheckCircle2 className={cx("h-5 w-5", data.latestPayment.status === "paid" ? "text-emerald-600" : "text-slate-400")} />
           <span className="min-w-0 flex-1 truncate text-sm text-navy">
             <b>{data.latestPayment.sessionName}</b> · {data.latestPayment.held}/{data.latestPayment.scheduled} classes held ·{" "}
-            {data.latestPayment.status === "paid" ? `paid${data.latestPayment.amount ? ` ₹${Number(data.latestPayment.amount).toLocaleString("en-IN")}` : ""}` : data.latestPayment.status === "due" ? "payment due" : "in progress"}
+            {data.latestPayment.status === "paid" ? `paid${data.latestPayment.amount ? ` ₹${Number(data.latestPayment.amount).toLocaleString("en-IN")}` : ""}${data.latestPayment.receivedConfirmed ? "" : " – please confirm you received it"}` : data.latestPayment.status === "due" ? "payment due" : "in progress"}
           </span>
           <ArrowRight className="h-4 w-4" />
         </Link>
@@ -118,26 +118,35 @@ export function TeacherDashboard() {
 // ---- Calendar & classes ------------------------------------------------------------------
 export function TeacherCalendar() {
   const [view, setView] = useState("week");
+  const [listFilter, setListFilter] = useState("upcoming");
   const [week, setWeek] = useState(mondayOf());
   const [dialog, setDialog] = useState(null);
   const meetings = useAsync(() => api.get("/meetings"), []);
   const students = useAsync(() => api.get("/my-students"), []);
   useNow(30000);
   const all = meetings.data?.meetings || [];
-  const upcoming = all.filter((m) => m.status === "scheduled" && new Date(m.endAt).getTime() + 30 * 60000 > Date.now());
+  const upcoming = all.filter((m) => m.status === "scheduled" && new Date(m.endAt).getTime() > Date.now());
+  const past = all.filter((m) => m.status !== "cancelled" && new Date(m.endAt).getTime() <= Date.now()).reverse();
+  const shown = listFilter === "past" ? past : upcoming;
   const reload = () => meetings.reload(true);
 
   const actionsFor = (m) => {
     const future = m.status === "scheduled" && new Date(m.startAt) > new Date();
     return (
       <>
+        {m.titlePending && m.status !== "cancelled" && new Date(m.endAt) > new Date() && (
+          <Button size="sm" variant="outline" icon={PenLine} onClick={() => setDialog({ type: "title", m })}>
+            Enter title
+          </Button>
+        )}
         <JoinButton m={m} size="sm" />
-        {future && (
+        {m.status !== "cancelled" && (
           <Menu
             trigger={<IconButton icon={MoreHorizontal} label="More" />}
             items={[
-              { label: "Edit details & students", icon: Pencil, onClick: () => setDialog({ type: "edit", m }) },
-              { label: "Request reschedule / cancel", icon: CalendarClock, onClick: () => setDialog({ type: "request", m }), hidden: !!m.pendingRequest },
+              { label: m.titlePending ? "Enter class title" : "Edit class title", icon: PenLine, onClick: () => setDialog({ type: "title", m }) },
+              { label: "Edit details & students", icon: Pencil, onClick: () => setDialog({ type: "edit", m }), hidden: !future },
+              { label: "Request reschedule / cancel", icon: CalendarClock, onClick: () => setDialog({ type: "request", m }), hidden: !future || !!m.pendingRequest },
             ]}
           />
         )}
@@ -149,7 +158,7 @@ export function TeacherCalendar() {
     <>
       <PageHeader
         title="Calendar & classes"
-        subtitle="Schedule one-to-one or group classes (up to 5 students). Time changes go to the admin for approval."
+        subtitle="Schedule one-off or recurring classes. Enter each class's title before you start it; classes end automatically at their scheduled time. Time changes go to the admin for approval."
         actions={
           <>
             <Segmented
@@ -167,17 +176,28 @@ export function TeacherCalendar() {
         }
       />
       <ErrorBox error={meetings.error || students.error} onRetry={() => { meetings.reload(); students.reload(); }} />
+      {view === "list" && (
+        <Segmented
+          className="mb-4"
+          value={listFilter}
+          onChange={setListFilter}
+          options={[
+            { value: "upcoming", label: "Upcoming" },
+            { value: "past", label: "Past" },
+          ]}
+        />
+      )}
       {meetings.loading ? (
         <Loading />
       ) : view === "week" ? (
         <WeekCalendar weekStart={week} onWeekChange={setWeek} meetings={all} onSelect={(m) => setDialog({ type: "detail", m })} />
-      ) : upcoming.length === 0 ? (
+      ) : shown.length === 0 ? (
         <Card>
-          <Empty icon={CalendarDays} title="No upcoming classes" action={<Button icon={Plus} onClick={() => setDialog({ type: "new" })}>Schedule a class</Button>} />
+          <Empty icon={CalendarDays} title={listFilter === "past" ? "No past classes" : "No upcoming classes"} action={listFilter === "past" ? null : <Button icon={Plus} onClick={() => setDialog({ type: "new" })}>Schedule a class</Button>} />
         </Card>
       ) : (
         <div className="space-y-3">
-          {upcoming.map((m) => (
+          {shown.map((m) => (
             <ClassRow key={m.id} m={m} actions={actionsFor(m)} />
           ))}
         </div>
@@ -185,6 +205,7 @@ export function TeacherCalendar() {
 
       <ClassFormDialog open={dialog?.type === "new" || dialog?.type === "edit"} meeting={dialog?.type === "edit" ? dialog.m : null} onClose={() => setDialog(null)} onSaved={reload} mode="teacher" students={students.data?.students || []} />
       <RequestDialog open={dialog?.type === "request"} meeting={dialog?.m} onClose={() => setDialog(null)} onSaved={reload} />
+      <ClassTitleDialog meeting={dialog?.type === "title" ? dialog.m : null} onClose={() => setDialog(null)} onSaved={reload} />
       <ClassDetailDialog meeting={dialog?.type === "detail" ? dialog.m : null} onClose={() => setDialog(null)} actions={dialog?.type === "detail" ? actionsFor(dialog.m) : null} />
     </>
   );

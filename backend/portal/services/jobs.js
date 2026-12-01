@@ -22,7 +22,7 @@ import { cleanupMessageFiles } from "../routes/messages.js";
 import { closeForgottenRooms } from "../routes/live.js";
 import { pendingForms } from "../routes/attendance.js";
 import { recomputeAll as recomputeTeacherPayments } from "./teacherPayments.js";
-import { cleanupRecordings, finishAbandonedRecordings } from "../routes/recordings.js";
+import { cleanupRecordings, finishAbandonedRecordings, fixRecordings } from "../routes/recordings.js";
 import { purgeUser } from "../routes/adminUsers.js";
 
 const fmtTime = (iso) => new Intl.DateTimeFormat("en-IN", { timeZone: config.timezone, hour: "numeric", minute: "2-digit" }).format(new Date(iso));
@@ -148,6 +148,7 @@ const hourlyCleanup = async () => {
   await closeForgottenRooms();
   await finishAbandonedRecordings();
   await cleanupRecordings();
+  await fixRecordings(); // recordings that can't be skipped through yet
   await recomputeTeacherPayments(); // safety net: "payment due" even if a live-class hook was missed
 };
 
@@ -179,7 +180,7 @@ export function startJobs() {
   cron.schedule("*/5 * * * *", guarded("retry", retryFailed), tz);
   cron.schedule("23 * * * *", guarded("message-files", cleanupMessageFiles), tz);
   cron.schedule("*/10 * * * *", guarded("live-rooms", async () => { await closeForgottenRooms(); await finishAbandonedRecordings(); }), tz);
-  cron.schedule("41 * * * *", guarded("recordings", cleanupRecordings), tz);
+  cron.schedule("41 * * * *", guarded("recordings", async () => { await cleanupRecordings(); await fixRecordings(); }), tz);
   cron.schedule("0 2 * * *", guarded("nightly", async () => { await createBackup("Automatic daily backup"); await retentionCleanup(); }), tz);
   cron.schedule("0 9 * * *", guarded("alerts", sendInactivityAlerts), tz);
   cron.schedule("17 * * * *", guarded("attendance-forms", sendAttendanceReminders), tz);

@@ -48,6 +48,9 @@ const env = {
   MAX_MESSAGE_FILE_MB: "25",
   MESSAGE_FILE_RETENTION_DAYS: "7",
   MAX_CLASS_SIZE: readEnv("MAX_CLASS_SIZE") || "30",
+  // Storage plan: recordings capped at 1 GB, the rest of the 5 GB for learning materials
+  STORAGE_TOTAL_GB: readEnv("STORAGE_TOTAL_GB") || "5",
+  RECORDING_STORAGE_CAP_GB: readEnv("RECORDING_STORAGE_CAP_GB") || "1",
   // Cloud Scheduler runs the jobs (see job* functions)
   ENABLE_JOBS: "false",
 };
