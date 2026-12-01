@@ -58,10 +58,15 @@ export const config = {
   // Most students in one class
   maxClassSize: num(process.env.MAX_CLASS_SIZE, 30),
 
-  // Class recordings: kept this many days after the class, and no new recording
-  // starts once this much storage is used (the free Firebase allowance is 5 GB)
+  // Storage (Firebase Storage bucket). STORAGE_TOTAL_GB is the space the portal plans
+  // for – the bucket's no-cost allowance is 5 GB; going over is billed, not blocked.
+  //  • recordings: at most RECORDING_STORAGE_CAP_GB (no new recording starts beyond it),
+  //    each kept RECORDING_RETENTION_DAYS after the class
+  //  • learning materials: everything that's left (total − recordings − other files);
+  //    materials are never deleted automatically
+  storageTotalGb: num(process.env.STORAGE_TOTAL_GB, 5),
   recordingRetentionDays: num(process.env.RECORDING_RETENTION_DAYS, 30),
-  recordingStorageCapGb: num(process.env.RECORDING_STORAGE_CAP_GB, 4),
+  recordingStorageCapGb: num(process.env.RECORDING_STORAGE_CAP_GB, 1),
   // Each student's "My recordings" library holds up to this much; recordings that
   // don't fit wait until the student deletes older ones
   studentRecordingQuotaGb: num(process.env.STUDENT_RECORDING_QUOTA_GB, 1),

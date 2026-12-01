@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Circle, Hand, Info, LayoutGrid, Loader2, Maximize, MessageSquare, Mic, MicOff, Minimize, MonitorUp, MoreVertical, PenLine, Pin, PhoneOff, RefreshCw, Settings, ShieldCheck, Smile, UserX, Users, Video, VideoOff, WifiOff, X,
+  Circle, Clock, Hand, Info, LayoutGrid, Loader2, Maximize, MessageSquare, Mic, MicOff, Minimize, MonitorUp, MoreVertical, PenLine, Pin, PhoneOff, RefreshCw, Settings, ShieldCheck, Smile, UserX, Users, Video, VideoOff, WifiOff, X,
 } from "lucide-react";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
@@ -65,10 +65,12 @@ export default function ClassRoom() {
     document.title = info.data ? `${info.data.meeting.title} – Live class` : "Live class";
   }, [info.data]);
 
-  const join = async (m) => {
+  const join = async (m, title) => {
     setJoining(true);
     try {
-      const r = await api.post(`/meetings/${id}/live/enter`);
+      const r = await api.post(`/meetings/${id}/live/enter`, title ? { title } : {});
+      // The host named the class: show the new title everywhere in the room
+      if (title) setInfo((x) => (x.data ? { data: { ...x.data, meeting: { ...x.data.meeting, title, titlePending: false } } } : x));
       setMedia(m || {});
       setRole(r.role);
       setPhase("room");
@@ -98,7 +100,12 @@ export default function ClassRoom() {
       </div>
     );
   else if (info.error) body = <Message title="Can't open this class" text={info.error.message} user={user} />;
-  else if (phase === "pre") body = info.data.windowError ? <Message title={info.data.meeting.title} text={info.data.windowError.message} user={user} /> : <PreJoin data={info.data} busy={joining} onJoin={join} user={user} />;
+  else if (phase === "pre")
+    body = info.data.windowError ? (
+      <Message title={info.data.meeting.title} text={info.data.windowError.message} user={user} />
+    ) : (
+      <PreJoin data={info.data} busy={joining} onJoin={join} user={user} />
+    );
   else if (phase === "done") body = <Finished reason={done} data={info.data} user={user} onAgain={again} />;
   else body = <Room data={info.data} user={user} isHost={role === "host"} media={media} onDone={finish} />;
   return (
@@ -173,6 +180,10 @@ function PreJoin({ data, busy, onJoin, user }) {
   const [camOn, setCamOn] = useState(host);
   const [error, setError] = useState(null);
   const [settings, setSettings] = useState(false);
+  // The host names the class before starting it (required for a recurring class)
+  const askTitle = host && !data.meeting.isDemo && !data.live;
+  const [title, setTitle] = useState(data.meeting.titlePending ? "" : data.meeting.title);
+  const titleMissing = askTitle && data.meeting.titlePending && !title.trim();
   const handed = useRef(false);
   const tracks = useRef({});
   tracks.current = { mic, cam };
@@ -245,6 +256,7 @@ function PreJoin({ data, busy, onJoin, user }) {
   };
 
   const start = () => {
+    if (titleMissing) return setError("Enter the title of today's class before you start it.");
     handed.current = true;
     if (mic) mic.enabled = micOn;
     let c = cam;
@@ -252,7 +264,8 @@ function PreJoin({ data, busy, onJoin, user }) {
       cam.stop();
       c = null;
     }
-    onJoin({ mic, cam: c });
+    const t = askTitle ? title.trim() : "";
+    onJoin({ mic, cam: c }, t && t !== data.meeting.title ? t : data.meeting.titlePending ? t : "");
   };
 
   const who = data.live ? (data.inClass > 1 ? `${data.hostName} and ${data.inClass - 1} other${data.inClass > 2 ? "s are" : " is"} in the class` : `${data.hostName || data.meeting.teacherName} is in the class`) : host ? "No one else is here yet" : `The class hasn't started. You'll go in when ${data.meeting.teacherName} starts it.`;
@@ -298,13 +311,28 @@ function PreJoin({ data, busy, onJoin, user }) {
 
           <div className="w-full max-w-sm text-center lg:flex-1">
             <h1 className="text-[28px] font-normal">{host ? (data.live ? "Rejoin your class?" : "Ready to start?") : "Ready to join?"}</h1>
-            <p className="mt-1 text-base font-medium">{data.meeting.title}</p>
-            <p className="mt-1 text-sm text-[#5f6368]">
+            {askTitle ? (
+              <label className="mt-4 block text-left">
+                <span className="text-sm font-medium text-[#3c4043]">Class title{data.meeting.titlePending ? " (required)" : ""}</span>
+                <input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={120}
+                  placeholder="What is today's class about?"
+                  className="mt-1 block w-full rounded-lg border border-[#dadce0] bg-white px-3 py-2.5 text-base text-[#202124] outline-none focus:border-[#1a73e8] focus:ring-2 focus:ring-[#1a73e8]/20"
+                />
+                <span className="mt-1 block text-xs text-[#5f6368]">{data.meeting.subject ? `${data.meeting.subject} · ` : ""}Also used as the name of the class recording. You can change it after the class.</span>
+              </label>
+            ) : (
+              <p className="mt-1 text-base font-medium">{data.meeting.title}</p>
+            )}
+            <p className="mt-2 text-sm text-[#5f6368]">
               {fmtTime(data.meeting.startAt)} – {fmtTime(data.meeting.endAt)} · {data.meeting.teacherName}
             </p>
+            <p className="mt-1 text-xs text-[#5f6368]">The class ends automatically at {fmtTime(data.meeting.endAt)}.</p>
             <p className="mt-4 text-sm text-[#3c4043]">{who}</p>
             <div className="mt-6 flex flex-col items-center gap-3">
-              <PillButton loading={busy} onClick={start} className="min-w-[180px]">
+              <PillButton loading={busy} onClick={start} disabled={titleMissing} className="min-w-[180px]">
                 {host ? (data.live ? "Rejoin" : "Start class") : "Join now"}
               </PillButton>
               <button type="button" onClick={() => navigate(homeFor(user))} className="rounded-full px-4 py-2 text-sm font-medium text-[#1a73e8] hover:bg-[#f6fafe]">
@@ -358,15 +386,17 @@ function WaitingScreen({ room, data, eng, onCancel }) {
 }
 
 function Finished({ reason, data, user, onAgain }) {
+  const over = Date.now() >= new Date(data.meeting.endAt).getTime() - 5000;
+  const mins = data.meeting.durationMin;
   const t = {
     left: ["You left the class", ""],
-    ended: ["The class has ended", "Thanks for joining."],
+    ended: over ? ["The class has ended", `Its scheduled time${mins ? ` (${mins} minutes)` : ""} is over. Thanks for joining.`] : ["The class has ended", "Thanks for joining."],
     removed: ["You were removed from this class", "Ask your teacher if you think this was a mistake."],
     denied: ["You can't join this class", "The teacher didn't let you in. You can ask again."],
   }[reason] || ["You left the class", ""];
   return (
     <Message title={t[0]} text={t[1]} user={user}>
-      {(reason === "left" || reason === "denied") && (
+      {(reason === "left" || reason === "denied") && !over && (
         <PillButton variant="outline" onClick={onAgain}>
           {data.role === "host" ? "Rejoin" : reason === "denied" ? "Ask again" : "Rejoin"}
         </PillButton>
@@ -787,6 +817,37 @@ function Room({ data, user, isHost, media, onDone }) {
     return () => window.removeEventListener("beforeunload", k);
   }, [recState.on]);
 
+  // ---- scheduled end: warn 5 minutes before, then end the class for everyone ----
+  const endMs = new Date(data.meeting.endAt).getTime();
+  const [left, setLeft] = useState(() => endMs - Date.now());
+  const ended = useRef(false);
+  useEffect(() => {
+    const t = setInterval(() => setLeft(endMs - Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [endMs]);
+  useEffect(() => {
+    if (left > 0 || ended.current) return;
+    ended.current = true;
+    if (isHost) {
+      // The host's browser ends it on time (the server also ends it on the next check-in)
+      (async () => {
+        closingRef.current = true;
+        if (recRef.current) await stopRecording(true);
+        await api.post(`/meetings/${mid}/live/end`, { timeUp: true }).catch(() => {});
+        onDone("ended");
+      })();
+    } else {
+      // Participants: the room closes when the host's browser ends it; check in case it doesn't
+      const t = setTimeout(() => checkNow(), 15000);
+      const t2 = setTimeout(() => onDone("ended"), 45000);
+      return () => {
+        clearTimeout(t);
+        clearTimeout(t2);
+      };
+    }
+  }, [left, isHost, mid, onDone, checkNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const endingSoon = left > 0 && left <= 5 * 60000;
+
   // ---- leaving ----
   const leave = async () => {
     closingRef.current = true;
@@ -1021,6 +1082,12 @@ function Room({ data, user, isHost, media, onDone }) {
             )}
             {presenting === "screen" && isHost && <span className="rounded-full bg-[#3c4043]/95 px-3 py-1.5 text-xs font-medium shadow">You are presenting to everyone</span>}
           </div>
+          {endingSoon && (
+            <div className="relative z-20 mx-auto mb-2 flex w-full max-w-2xl items-center gap-2 rounded-xl bg-[#3c4043] px-4 py-2.5 text-sm text-[#fdd663]">
+              <Clock className="h-4 w-4 shrink-0" />
+              The class ends automatically at {fmtTime(data.meeting.endAt)} – {Math.ceil(left / 60000)} min left.
+            </div>
+          )}
           {(error || blocked || connecting || eng.mediaError || recNotice) && (
             <div className="relative z-20 mx-auto mb-2 flex w-full max-w-2xl flex-col gap-2 pt-10 sm:pt-0">
               <ErrorBanner error={error} />

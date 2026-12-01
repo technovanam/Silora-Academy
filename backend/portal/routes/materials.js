@@ -12,6 +12,7 @@ import { requireRole } from "../middleware.js";
 import { hasPerm, logActivity, audit, assignmentProblem, teacherIdsOf, canonicalSubject, sameSubject } from "../services/core.js";
 import { notify, notifyAdmins } from "../services/notify.js";
 import { storeUpload, deleteStored, fileLink, streamFile, MATERIAL_TYPES, safeFileName } from "../services/files.js";
+import { assertMaterialSpace, clearStorageCache } from "../services/storage.js";
 
 const router = Router();
 export const filesRouter = Router();
@@ -193,7 +194,9 @@ router.post(
     const scheduled = publishAt && publishAt > nowIso();
 
     const ref = db.collection(C.materials).doc();
+    await assertMaterialSpace(req.file.size);
     const file = await storeUpload(`materials/${ref.id}/v1-${Date.now()}-${safeFileName(req.file.originalname)}`, req.file, MATERIAL_TYPES, config.maxMaterialMb);
+    clearStorageCache();
     const at = nowIso();
     const doc = {
       title,
@@ -260,7 +263,9 @@ router.post(
     if (!canManage(req.user, m)) fail(404, "Material not found");
     if (!req.file) fail(400, "Choose a file to upload");
     const version = (m.version || 1) + 1;
+    await assertMaterialSpace(req.file.size);
     const file = await storeUpload(`materials/${m.id}/v${version}-${Date.now()}-${safeFileName(req.file.originalname)}`, req.file, MATERIAL_TYPES, config.maxMaterialMb);
+    clearStorageCache();
     const at = nowIso();
     await db.collection(C.materials).doc(m.id).update({
       file,
@@ -297,6 +302,7 @@ router.delete(
     const m = await loadMaterial(req.params.id);
     if (!canManage(req.user, m)) fail(404, "Material not found");
     await deleteStored((m.versions || []).map((v) => v.file?.path).concat(m.file?.path));
+    clearStorageCache();
     await db.collection(C.materials).doc(m.id).update({ deletedAt: nowIso(), deletedBy: req.user.id, studentIds: [], versions: [], file: null });
     const opens = await db.collection(C.materialOpens).where("materialId", "==", m.id).get();
     const favs = await db.collection(C.favourites).where("materialId", "==", m.id).get();

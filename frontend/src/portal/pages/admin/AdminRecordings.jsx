@@ -4,6 +4,8 @@ import { Clock, Download, HardDrive, Play, Trash2, Video } from "lucide-react";
 import { api } from "../../lib/api.js";
 import { fmtDateTime, fmtSize, plural } from "../../lib/format.js";
 import { Badge, Button, Card, Dialog, Empty, ErrorBox, IconButton, Loading, PageHeader, Progress, SearchInput, StatCard, Table, useAsync, useUi } from "../../ui/index.jsx";
+import { StorageOverview } from "../../components/storage.jsx";
+import { RecordingPlayer } from "../../components/RecordingPlayer.jsx";
 
 const dur = (s) => {
   if (!s) return "—";
@@ -21,6 +23,7 @@ export function AdminRecordings() {
   const ui = useUi();
   const [q, setQ] = useState("");
   const [playing, setPlaying] = useState(null); // { rec, url }
+  const [storageKey, setStorageKey] = useState(0);
   const { data, loading, error, reload } = useAsync(() => api.get("/admin/recordings"), []);
   const list = (data?.recordings || []).filter((r) => !q || `${r.title} ${r.subject} ${r.teacherName}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -49,6 +52,7 @@ export function AdminRecordings() {
         await api.del(`/admin/recordings/${rec.id}`);
         ui.toast("Recording deleted");
         reload();
+        setStorageKey((k) => k + 1);
       },
     });
 
@@ -74,6 +78,7 @@ export function AdminRecordings() {
           </Card>
         </div>
       )}
+      <StorageOverview key={storageKey} className="mb-4" />
       <Card flush>
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3 sm:px-6">
           <SearchInput value={q} onChange={setQ} className="w-full sm:w-72" placeholder="Search class or teacher…" />
@@ -129,8 +134,7 @@ export function AdminRecordings() {
       <Dialog open={!!playing} onClose={() => setPlaying(null)} size="xl" title={playing?.rec.title || ""} subtitle={playing ? `${playing.rec.teacherName} · ${fmtDateTime(playing.rec.startedAt)} · ${dur(playing.rec.durationSec)}` : ""}>
         {playing && (
           <>
-            <video src={playing.url} controls autoPlay playsInline className="aspect-video w-full rounded-xl bg-black" />
-            <p className="mt-2 text-xs text-muted">If jumping ahead is slow, download the recording and play it on your computer.</p>
+            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} />
           </>
         )}
       </Dialog>

@@ -17,6 +17,7 @@ const dayAhead = () => new Date(Date.now() + 7 * 86400000).toISOString();
 const slimMeeting = (m, names, forStudent) => ({
   id: m.id,
   title: m.title,
+  titlePending: !!m.titlePending,
   subject: m.subject || "",
   startAt: m.startAt,
   endAt: m.endAt,
@@ -126,7 +127,8 @@ router.get(
           pendingRequests: requests.filter((r) => r.status === "pending").length,
           pendingAttendance,
         },
-        latestPayment: pays[0] ? { sessionName: pays[0].sessionName, status: pays[0].status, held: pays[0].conductedClasses, scheduled: pays[0].scheduledClasses, amount: pays[0].amount ?? null, paidOn: pays[0].paidOn || null } : null,
+        latestPayment: pays[0] ? { sessionName: pays[0].sessionName, status: pays[0].status, held: pays[0].conductedClasses, scheduled: pays[0].scheduledClasses, amount: pays[0].amount ?? null, paidOn: pays[0].paidOn || null, receivedConfirmed: !!pays[0].receivedConfirmedAt } : null,
+        paymentsToConfirm: pays.filter((p) => p.status === "paid" && !p.receivedConfirmedAt).length,
         nextClass: upcoming[0] ? slimMeeting(upcoming[0], names) : null,
         upcoming: upcoming.slice(0, 6).map((m) => slimMeeting(m, names)),
         announcements: await unreadAnnouncements(u),

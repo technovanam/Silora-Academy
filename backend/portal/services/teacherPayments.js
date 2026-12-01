@@ -127,7 +127,7 @@ export async function notifyTeacherPaid(p) {
   await notify([p.teacherId], {
     type: "teacher_payment_paid",
     title: "Payment marked as paid",
-    body: `The academy recorded your payment for ${p.sessionName}${p.studentName ? ` (${p.studentName})` : ""}${p.amount ? ` – ₹${Number(p.amount).toLocaleString("en-IN")}` : ""}.`,
+    body: `The academy recorded your payment for ${p.sessionName}${p.studentName ? ` (${p.studentName})` : ""}${p.amount ? ` – ₹${Number(p.amount).toLocaleString("en-IN")}` : ""}. Open it to see the proof and confirm you received it.`,
     link: "/portal/teacher/payments",
     refId: tpId(p.sessionId, p.teacherId),
   });

@@ -201,9 +201,9 @@ export function AdminSettings() {
         <Card>
           <CardTitle icon={ShieldCheck} title="Sign-in & sessions" />
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Auto sign-out after inactivity (minutes)" hint="5 – 480">
-              <Input min={5} max={480} {...num("sessionTimeoutMin")} />
-            </Field>
+            <div className="sm:col-span-2 rounded-xl bg-surface px-4 py-3 text-sm text-slate-600">
+              <span className="font-semibold text-navy">Staying signed in:</span> admins, teachers and students stay signed in on their device for 30 days – no sign-out for inactivity. A session ends earlier when they sign out, change their password, use “Sign out on all devices”, or their account is deactivated.
+            </div>
             <Field label="Lock sign-in after failed attempts" hint="3 – 20. Only the device with the wrong attempts is locked; the whole account locks after 3× this many from anywhere.">
               <Input min={3} max={20} {...num("maxFailedLogins")} />
             </Field>

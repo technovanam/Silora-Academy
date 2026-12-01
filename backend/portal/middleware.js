@@ -7,8 +7,12 @@ import { HttpError, nowIso } from "./util.js";
 import { getSettings, hasPerm } from "./services/core.js";
 
 const ACTIVITY_WRITE_EVERY_MS = 60 * 1000;
-export const STUDENT_SESSION_DAYS = 30;
-const STUDENT_SESSION_MS = STUDENT_SESSION_DAYS * 24 * 60 * 60 * 1000;
+// Everyone (admins, teachers, students) stays signed in on their device for SESSION_DAYS
+// after a password sign-in, unless they sign out or the session is revoked
+// ("sign out everywhere", password change, deactivation – checked on every request).
+export const SESSION_DAYS = 30;
+export const STUDENT_SESSION_DAYS = SESSION_DAYS; // older name
+const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 // What someone with a temporary password may still do: the profile page and sign out
 const PASSWORD_CHANGE_ALLOWED = [/^\/me(\/(password|activity|push-token))?$/, /^\/auth\/logout(-all)?$/, /^\/notifications(\/read-all|\/[^/]+\/read)?$/, /^\/(messages|admin\/dm)\/unread$/, /^\/subjects$/];
 
@@ -45,17 +49,9 @@ export async function authenticate(req, res, next) {
 
     const settings = await getSettings();
     const last = user.lastActiveAt ? new Date(user.lastActiveAt).getTime() : 0;
-    const timeoutMs = settings.sessionTimeoutMin * 60 * 1000;
-    if (user.role === "student") {
-      // Students stay signed in on their device – no inactivity logout, but a fresh
-      // password sign-in is required once the login is STUDENT_SESSION_DAYS old.
-      if (Date.now() - decoded.auth_time * 1000 > STUDENT_SESSION_MS) {
-        throw new HttpError(401, `For your security, please sign in again (sign-ins last ${STUDENT_SESSION_DAYS} days).`, "session_expired");
-      }
-    } else if (last && Date.now() - last > timeoutMs && decoded.auth_time * 1000 < last + timeoutMs - 1000) {
-      // Server-side inactivity timeout for staff (the browser also logs out on its own)
-      // Signed in before the idle period started → force a fresh login
-      throw new HttpError(401, "You were signed out after a period of inactivity.", "session_timeout");
+    // No inactivity logout: a fresh password sign-in is needed once the login is SESSION_DAYS old
+    if (Date.now() - decoded.auth_time * 1000 > SESSION_MS) {
+      throw new HttpError(401, `For your security, please sign in again (sign-ins last ${SESSION_DAYS} days).`, "session_expired");
     }
     // A temporary password (new account / admin reset) must be changed before anything else
     if (user.mustChangePassword && !PASSWORD_CHANGE_ALLOWED.some((re) => re.test(req.path))) {

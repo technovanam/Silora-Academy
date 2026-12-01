@@ -3,6 +3,7 @@
 // amount of space; recordings that don't fit wait until older ones are deleted.
 import React, { useState } from "react";
 import { Clock, Download, HardDrive, Hourglass, Play, Trash2, Video } from "lucide-react";
+import { RecordingPlayer } from "../components/RecordingPlayer.jsx";
 import { api } from "../lib/api.js";
 import { saveFile } from "../lib/download.js";
 import { fmtDate, fmtDateTime, fmtSize, fmtTime, plural } from "../lib/format.js";
@@ -188,8 +189,7 @@ export function StudentRecordings() {
       >
         {playing && (
           <>
-            <video src={playing.url} controls autoPlay playsInline className="aspect-video w-full rounded-xl bg-black" />
-            <p className="mt-2 text-xs text-muted">If jumping ahead is slow, download the recording and play it on your device.</p>
+            <RecordingPlayer url={playing.url} seekable={playing.rec.seekable} />
           </>
         )}
       </Dialog>

@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { Ban, CalendarDays, List, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Ban, CalendarDays, List, MoreHorizontal, PenLine, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../../lib/api.js";
 import { fmtDateTime } from "../../lib/format.js";
 import { Button, Card, Dialog, Empty, ErrorBox, Field, IconButton, Loading, Menu, PageHeader, Segmented, Select, Textarea, useAsync, useUi } from "../../ui/index.jsx";
-import { ClassDetailDialog, ClassFormDialog, ClassRow, JoinButton, WeekCalendar, mondayOf, useNow } from "../../components/classes.jsx";
+import { ClassDetailDialog, ClassFormDialog, ClassRow, ClassTitleDialog, JoinButton, WeekCalendar, mondayOf, useNow } from "../../components/classes.jsx";
 import { ScheduleRequestsList } from "../TeacherPages.jsx";
 
 export function AdminClasses() {
@@ -14,6 +14,7 @@ export function AdminClasses() {
   const [listFilter, setListFilter] = useState("upcoming");
   const [dialog, setDialog] = useState(null);
   const [reason, setReason] = useState("");
+  const [scope, setScope] = useState("one");
   const meetings = useAsync(() => api.get("/meetings", { teacherId }), [teacherId]);
   const dir = useAsync(() => api.get("/admin/directory"), []);
   useNow(30000);
@@ -28,10 +29,11 @@ export function AdminClasses() {
 
   const cancel = async () => {
     try {
-      await api.post(`/meetings/${dialog.m.id}/cancel`, { reason });
-      ui.toast("Class cancelled – teacher and students notified");
+      const r = await api.post(`/meetings/${dialog.m.id}/cancel`, { reason, scope: scope === "following" ? "following" : undefined });
+      ui.toast(r.cancelled > 1 ? `${r.cancelled} classes cancelled – teacher and students notified` : "Class cancelled – teacher and students notified");
       setDialog(null);
       setReason("");
+      setScope("one");
       reload();
     } catch (e) {
       ui.error(e);
@@ -40,7 +42,7 @@ export function AdminClasses() {
   const remove = (m) =>
     ui.confirm({
       title: "Delete this class?",
-      message: `"${m.title}" will be removed from everyone's calendar without a notification. Use Cancel instead if students should be told.`,
+      message: new Date(m.endAt) > new Date() && m.status === "scheduled" ? `"${m.title}" will be removed from everyone's calendar. The teacher and students are told it was cancelled. Use Cancel instead to keep it in the history.` : `"${m.title}" will be removed from the records.`,
       danger: true,
       confirmLabel: "Delete",
       onConfirm: async () => {
@@ -56,6 +58,7 @@ export function AdminClasses() {
       <Menu
         trigger={<IconButton icon={MoreHorizontal} label="More" />}
         items={[
+          { label: m.titlePending ? "Enter class title" : "Edit class title", icon: PenLine, onClick: () => setDialog({ type: "title", m }), hidden: m.status === "cancelled" },
           { label: "Edit / reschedule", icon: Pencil, onClick: () => setDialog({ type: "edit", m }), hidden: m.status !== "scheduled" },
           { label: "Cancel class", icon: Ban, danger: true, onClick: () => setDialog({ type: "cancel", m }), hidden: m.status !== "scheduled" },
           { label: "Delete", icon: Trash2, danger: true, onClick: () => remove(m) },
@@ -126,6 +129,7 @@ export function AdminClasses() {
         teachers={(dir.data?.teachers || []).filter((t) => t.active)}
       />
       <ClassDetailDialog meeting={dialog?.type === "detail" ? dialog.m : null} onClose={() => setDialog(null)} actions={dialog?.type === "detail" ? actionsFor(dialog.m) : null} />
+      <ClassTitleDialog meeting={dialog?.type === "title" ? dialog.m : null} onClose={() => setDialog(null)} onSaved={reload} />
       <Dialog
         open={dialog?.type === "cancel"}
         onClose={() => setDialog(null)}
@@ -139,6 +143,18 @@ export function AdminClasses() {
           </>
         }
       >
+        {dialog?.m?.seriesCount > 1 && (
+          <Field label="Which classes?" className="mb-4">
+            <Segmented
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: "one", label: "Only this class" },
+                { value: "following", label: "This and later classes in the series" },
+              ]}
+            />
+          </Field>
+        )}
         <Field label="Reason (shared with teacher and students)">
           <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
         </Field>
