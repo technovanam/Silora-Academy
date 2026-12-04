@@ -16,6 +16,8 @@
 // the bucket is kept for learning materials (services/storage.js).
 // ============================================================================
 import crypto from "crypto";
+import fsp from "fs/promises";
+import { execFile } from "child_process";
 import { Router } from "express";
 import config from "../config.js";
 import { db, C, bucket, FieldValue } from "../firebase.js";
@@ -24,6 +26,7 @@ import { requireRole, requirePerm } from "../middleware.js";
 import { audit, logActivity, hasPerm } from "../services/core.js";
 import { recordingBytes, storageUsage, storageProvider, clearStorageCache } from "../services/storage.js";
 import { makeSeekable } from "../services/webmSeekable.js";
+import { pushRoom } from "../services/livekit.js";
 import { canAccess } from "./meetings.js";
 import { intervalsOf, mergeIntervals } from "../services/attendance.js";
 
@@ -88,6 +91,7 @@ const norm = (r) => ({
 
 function playUrl(r) {
   const p = encodeURIComponent(r.path);
+  if (bucket.local) return `${config.apiPublicUrl}/api/portal/storage/o/${p}?alt=media&token=${r.token}`;
   const host = config.useEmulators ? `http://${process.env.FIREBASE_STORAGE_EMULATOR_HOST}` : "https://firebasestorage.googleapis.com";
   return `${host}/v0/b/${bucket.name}/o/${p}?alt=media&token=${r.token}`;
 }
@@ -110,7 +114,11 @@ async function finishRecording(id, { durationSec } = {}) {
   if (!r || r.status !== "recording") return r;
   let failed = false;
   // The local Storage emulator takes each upload in one piece and can't report progress
-  if (!config.useEmulators) try {
+  if (bucket.local) {
+    // Files on this server: close the upload with what arrived
+    const st = await bucket.uploadStatus(r.uploadUri);
+    if (!st.gone && (!st.bytes || !(await bucket.finishUpload(r.uploadUri)))) failed = true;
+  } else if (!config.useEmulators) try {
     const st = await uploadStatus(r.uploadUri);
     if (st.gone) failed = true;
     else if (!st.done) {
@@ -143,8 +151,10 @@ async function finishRecording(id, { durationSec } = {}) {
   };
   await ref.update(fields);
   await db.collection(C.meetings).doc(r.meetingId).update({ hasRecording: true }).catch(() => {});
-  // Give it a length and an index so it can be skipped through (bigger files: the hourly job)
-  if (fields.size <= INLINE_FIX_BYTES) await makeRecordingSeekable(id).catch((e) => console.error("seekable recording", e.message));
+  // Give it a length and an index so it can be skipped through. On our own server FFmpeg
+  // does any size in seconds (in the background); otherwise small files now, big ones hourly.
+  if (await hasFfmpeg()) makeRecordingSeekable(id).catch((e) => console.error("seekable recording", e.message));
+  else if (fields.size <= INLINE_FIX_BYTES) await makeRecordingSeekable(id).catch((e) => console.error("seekable recording", e.message));
   return { ...r, ...fields };
 }
 
@@ -155,17 +165,69 @@ async function finishRecording(id, { durationSec } = {}) {
 // does the recording switch to it, and then the old copy is removed.
 const INLINE_FIX_BYTES = 300 * 1024 * 1024;
 const MAX_FIX_TRIES = 3;
+const MAX_FFMPEG_TRIES = 2;
+
+// ---- FFmpeg (files on our own server) -------------------------------------------------
+// FFmpeg rewrites the recording with a length and an index (no re-encoding, a few seconds
+// for an hour of class) and, unlike the built-in rewriter, keeps everything up to a damaged
+// or cut-off end – e.g. when the teacher's tab closed before the last piece was uploaded.
+let ffmpegOk;
+export async function hasFfmpeg() {
+  if (!bucket.local) return false;
+  if (ffmpegOk === undefined) ffmpegOk = await run("ffmpeg", ["-version"], 10000).then(() => true, () => false);
+  return ffmpegOk;
+}
+function run(cmd, args, timeout) {
+  return new Promise((resolve, reject) =>
+    execFile(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().split("\n").pop().slice(0, 200))) : resolve(stdout)))
+  );
+}
+async function ffmpegSeekable(r, ref) {
+  const src = bucket.file(r.path);
+  const newPath = r.path.replace(/(-seekable)?\.webm$/i, "-seekable.webm");
+  const dst = bucket.file(newPath);
+  const tmp = `${dst._obj}.ffmpeg-${process.pid}.webm`;
+  try {
+    await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err", "-i", src._obj, "-map", "0", "-c", "copy", "-f", "webm", tmp], 30 * 60000);
+    const dur = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", tmp], 60000)).trim());
+    if (!(dur > 0)) throw new Error("no video could be recovered from the file");
+    const token = crypto.randomUUID();
+    await fsp.rename(tmp, dst._obj);
+    const size = (await fsp.stat(dst._obj)).size;
+    await dst._writeMeta({ contentType: "video/webm", timeCreated: nowIso(), metadata: { firebaseStorageDownloadTokens: token } });
+    await ref.update({ path: newPath, size, token, contentType: "video/webm", seekable: true, seekableAt: nowIso(), seekableBy: "ffmpeg", seekableError: FieldValue.delete(), durationSec: Math.round(dur) });
+    if (newPath !== r.path) await src.delete({ ignoreNotFound: true }).catch(() => {});
+    clearStorageCache();
+    return true;
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    await ref.update({ ffmpegTries: (r.ffmpegTries || 0) + 1, seekableError: `FFmpeg: ${String(e.message || e).slice(0, 280)}` });
+    throw e;
+  }
+}
+const needsFix = (r, ff) => r.status === "ready" && r.path && !r.seekable && /\.webm$/i.test(r.path) && (ff ? (r.ffmpegTries || 0) < MAX_FFMPEG_TRIES : (r.seekableTries || 0) < MAX_FIX_TRIES);
+const fixing = new Set();
+
 export async function makeRecordingSeekable(id) {
   const ref = db.collection(C.recordings).doc(id);
   const snap = await ref.get();
   if (!snap.exists) return false;
   const r = norm({ id, ...snap.data() });
-  if (r.status !== "ready" || !r.path || r.seekable || !/\.webm$/i.test(r.path) || (r.seekableTries || 0) >= MAX_FIX_TRIES) return false;
+  const ff = await hasFfmpeg();
+  if (!needsFix(r, ff) || fixing.has(id)) return false;
+  if (ff) {
+    fixing.add(id);
+    try {
+      return await ffmpegSeekable(r, ref);
+    } finally {
+      fixing.delete(id);
+    }
+  }
   const src = bucket.file(r.path);
   const newPath = r.path.replace(/\.webm$/i, "-seekable.webm");
   const dst = bucket.file(newPath);
   const token = crypto.randomUUID();
-  const ws = dst.createWriteStream({ resumable: !config.useEmulators, contentType: "video/webm", metadata: { contentType: "video/webm", metadata: { firebaseStorageDownloadTokens: token } } });
+  const ws = dst.createWriteStream({ resumable: !config.useEmulators && !bucket.local, contentType: "video/webm", metadata: { contentType: "video/webm", metadata: { firebaseStorageDownloadTokens: token } } });
   const failed = new Promise((_, rej) => ws.on("error", rej));
   failed.catch(() => {});
   const write = (b) => Promise.race([failed, new Promise((res, rej) => ws.write(b, (e) => (e ? rej(e) : res())))]);
@@ -189,7 +251,8 @@ export async function makeRecordingSeekable(id) {
 
 /** Hourly: make every finished recording seekable (older ones and big ones included). */
 export async function fixRecordings() {
-  const list = listData(await db.collection(C.recordings).where("status", "==", "ready").get()).filter((r) => !r.seekable && (r.seekableTries || 0) < MAX_FIX_TRIES);
+  const ff = await hasFfmpeg();
+  const list = listData(await db.collection(C.recordings).where("status", "==", "ready").get()).map(norm).filter((r) => needsFix(r, ff));
   let n = 0;
   for (const r of list) if (await makeRecordingSeekable(r.id).catch((e) => console.error("seekable recording", r.id, e.message))) n++;
   return n;
@@ -245,9 +308,10 @@ router.post(
       deleteAt: addDays(m.startAt || startedAt, config.recordingRetentionDays).toISOString(),
     });
     await roomRef(m.id).update({ recording: { id: ref.id, startedAt, by: req.user.name } });
+    pushRoom(m.id).catch(() => {});
     await logActivity(req, "class.recording_start", { targetType: "meeting", targetId: m.id, summary: `Started recording "${m.title}"` });
     // (the local emulator only accepts an upload in one go, so the browser keeps it all until the end)
-    res.json({ id: ref.id, uploadUrl: uploadUri, chunkBytes: config.useEmulators ? 1024 * CHUNK : CHUNK, maxHours: MAX_HOURS });
+    res.json({ id: ref.id, uploadUrl: uploadUri, chunkBytes: config.useEmulators && !bucket.local ? 1024 * CHUNK : CHUNK, maxHours: MAX_HOURS });
   })
 );
 
@@ -260,7 +324,10 @@ router.post(
     if (r.startedBy !== req.user.id) fail(403, "Only the person who started the recording can stop it");
     const done = await finishRecording(snap.id, { durationSec: req.body?.durationSec });
     const room = (await roomRef(r.meetingId).get()).data();
-    if (room?.recording?.id === snap.id) await roomRef(r.meetingId).update({ recording: null });
+    if (room?.recording?.id === snap.id) {
+      await roomRef(r.meetingId).update({ recording: null });
+      pushRoom(r.meetingId).catch(() => {});
+    }
     await logActivity(req, "class.recording_stop", { targetType: "meeting", targetId: r.meetingId, summary: `Stopped recording "${r.title}"` });
     res.json({ status: done?.status || "failed" });
   })
@@ -281,7 +348,10 @@ export async function finishAbandonedRecordings(meetingId) {
     const tooLong = Date.now() - Date.parse(r.startedAt) > (MAX_HOURS + 1) * 3600000;
     if (stillOn && !tooLong && !meetingId) continue;
     await finishRecording(r.id).catch((e) => console.error("finish recording failed", e.message));
-    if (room?.recording?.id === r.id) await roomRef(r.meetingId).update({ recording: null }).catch(() => {});
+    if (room?.recording?.id === r.id) {
+      await roomRef(r.meetingId).update({ recording: null }).catch(() => {});
+      pushRoom(r.meetingId).catch(() => {});
+    }
     n++;
   }
   return n;

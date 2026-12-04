@@ -35,6 +35,9 @@ export const config = {
   serviceAccountPath: process.env.GOOGLE_APPLICATION_CREDENTIALS || "",
   // Firestore database id ("(default)" unless the project uses a named database)
   firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || "",
+  // Own server: the database in PostgreSQL and files on disk (Firebase is then used only for sign-in and push)
+  databaseUrl: process.env.DATABASE_URL || "",
+  storageDir: process.env.STORAGE_DIR || "",
   // Web API key – used by the backend to verify passwords through the Auth REST API
   webApiKey: process.env.FIREBASE_WEB_API_KEY || "demo-api-key",
 

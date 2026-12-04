@@ -3,7 +3,7 @@
 // ============================================================================
 import express, { Router } from "express";
 import config from "./config.js";
-import "./firebase.js";
+import { bucket } from "./firebase.js";
 import { authenticate, requireRole } from "./middleware.js";
 import { publicRouter, meRouter } from "./routes/auth.js";
 import adminUsers from "./routes/adminUsers.js";
@@ -11,7 +11,7 @@ import admin from "./routes/admin.js";
 import dashboard from "./routes/dashboard.js";
 import meetings from "./routes/meetings.js";
 import timetable from "./routes/timetable.js";
-import live from "./routes/live.js";
+import live, { liveWebhook } from "./routes/live.js";
 import recordings from "./routes/recordings.js";
 import materials, { filesRouter } from "./routes/materials.js";
 import progress from "./routes/progress.js";
@@ -39,6 +39,8 @@ export function mountPortal(app) {
   api.use(filesRouter);
   api.use(publicRouter);
   api.use(guestRouter); // demo-class guest links (no account)
+  api.use(liveWebhook); // meeting server events (signed, no user sign-in)
+  if (bucket.local) api.use(bucket.router()); // files on this server: recording uploads + token-checked downloads
   api.get("/health", (req, res) => res.json({ ok: true, emulators: config.useEmulators }));
 
   // Everything below needs a signed-in user

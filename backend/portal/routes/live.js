@@ -25,6 +25,8 @@ import { canAccess, canSeeAll, setClassTitle } from "./meetings.js";
 import { logActivity } from "../services/core.js";
 import { finishAbandonedRecordings } from "./recordings.js";
 import { recomputeForMeeting } from "../services/teacherPayments.js";
+import express from "express";
+import { livekitOn, publicUrl, joinToken, updatePerson, pushRoom, sendToRoom, removeFromRoom, closeRoom, webhookReceiver } from "../services/livekit.js";
 
 const router = Router();
 export const OPEN_EARLY_MIN = 15; // the class can be opened this long before the start
@@ -88,6 +90,21 @@ function openFields(p, now, sessionId) {
 async function refreshCount(meetingId) {
   const agg = await peopleOf(meetingId).where("status", "==", "in").count().get();
   await roomRef(meetingId).update({ inClass: agg.data().count }).catch(() => {});
+  await pushRoom(meetingId).catch(() => {});
+}
+
+// Send one person's stored status / rights to their live connection
+async function syncPerson(meetingId, uid) {
+  const p = (await peopleOf(meetingId).doc(uid).get()).data();
+  if (p) await updatePerson(meetingId, { ...p, uid });
+  return p;
+}
+
+// What the browser needs to connect to the meeting server
+async function connectInfo(meetingId, user) {
+  if (!livekitOn()) return null;
+  const p = (await peopleOf(meetingId).doc(user.id).get()).data() || { status: "waiting" };
+  return { url: publicUrl(), token: await joinToken(meetingId, user, p) };
 }
 
 // People whose browser stopped checking in: close their time at the last check-in
@@ -181,7 +198,7 @@ router.post(
         else if (!m.hadLiveClass) recomputeForMeeting(m);
         await logActivity(req, "class.live_start", { targetType: "meeting", targetId: m.id, summary: `Started the live class "${m.title}"` });
       }
-      return res.json({ role: "host", sessionId });
+      return res.json({ role: "host", sessionId, livekit: await connectInfo(m.id, req.user) });
     }
 
     // Participant
@@ -192,10 +209,12 @@ router.post(
     if (live && (staff || rejoin)) {
       await meRef.set({ ...base, ...openFields(me, now, room.sessionId), isHost: false, canSpeak: staff, canVideo: staff }, { merge: true });
       await refreshCount(m.id);
-      return res.json({ role: "participant", status: "in" });
+      await syncPerson(m.id, req.user.id);
+      return res.json({ role: "participant", status: "in", livekit: await connectInfo(m.id, req.user) });
     }
     await meRef.set({ ...base, status: "waiting", requestedAt: now, isHost: false, canSpeak: false, canVideo: false, hand: false, openSince: me.openSince || null, totalSec: me.totalSec || 0 }, { merge: true });
-    res.json({ role: "participant", status: "waiting" });
+    await syncPerson(m.id, req.user.id);
+    res.json({ role: "participant", status: "waiting", livekit: await connectInfo(m.id, req.user) });
   })
 );
 
@@ -220,6 +239,7 @@ router.post(
       const p = (await ref.get()).data();
       if (!p || p.status !== "waiting") continue;
       await ref.update(allow ? openFields(p, now, room.sessionId) : { status: "denied", deniedAt: now });
+      await syncPerson(m.id, uid);
       n++;
     }
     await refreshCount(m.id);
@@ -239,6 +259,9 @@ router.post(
     if (!p) fail(404, "Not in this class");
     await ref.update({ status: "removed", removedSession: room.sessionId, canSpeak: false, canVideo: false, hand: false, ...closeFields(p, nowIso()) });
     await roomRef(m.id).collection("signals").doc(uid).delete().catch(() => {});
+    await syncPerson(m.id, uid);
+    await removeFromRoom(m.id, uid);
+    if ((room.speakers || []).some((s) => s?.uid === uid)) await roomRef(m.id).update({ speakers: (room.speakers || []).map((s) => (s?.uid === uid ? null : s)) });
     await refreshCount(m.id);
     await logActivity(req, "class.live_remove", { targetType: "meeting", targetId: m.id, summary: `Removed ${p.name} from "${m.title}"` });
     res.json({ ok: true });
@@ -293,6 +316,9 @@ export async function endRoom(meetingId, at = nowIso()) {
   const signals = await ref.collection("signals").get();
   for (const d of signals.docs) await d.ref.delete();
   await ref.update({ status: "ended", endedAt: at, inClass: 0, speakers: [null, null], screen: false, board: false });
+  // Everyone's browser sees the class has ended, then the meeting server closes it
+  await pushRoom(meetingId).catch(() => {});
+  setTimeout(() => closeRoom(meetingId).catch(() => {}), 3000);
   // A recording the teacher's browser didn't close keeps what was uploaded
   await finishAbandonedRecordings(meetingId).catch((e) => console.error("finish recordings", e.message));
 }
@@ -306,6 +332,126 @@ router.post(
     await db.collection(C.meetings).doc(m.id).update({ liveEndedAt: nowIso(), hadLiveClass: true, ...(auto ? { autoEnded: true } : {}) }).catch(() => {});
     await logActivity(req, "class.live_end", { targetType: "meeting", targetId: m.id, summary: auto ? `"${m.title}" ended at its scheduled time` : `Ended the live class "${m.title}"` });
     res.json({ ok: true });
+  })
+);
+
+// ---- Host: class options everyone sees (whiteboard open, students may draw, chat) ----
+router.post(
+  "/meetings/:id/live/state",
+  ah(async (req, res) => {
+    const { m } = await loadAsHost(req);
+    const patch = {};
+    for (const k of ["board", "allowDraw", "chatOn"]) if (typeof req.body?.[k] === "boolean") patch[k] = req.body[k];
+    if (!Object.keys(patch).length) fail(400, "Nothing to change");
+    await roomRef(m.id).update(patch);
+    await pushRoom(m.id);
+    res.json({ ok: true });
+  })
+);
+
+// ---- Host: who may speak (at most MAX_SPEAKERS students are heard by everyone) -------
+export const MAX_SPEAKERS = 2;
+router.post(
+  "/meetings/:id/live/speak",
+  ah(async (req, res) => {
+    const { m, room } = await loadAsHost(req);
+    let speakers = [...(room.speakers || [null, null])].slice(0, MAX_SPEAKERS);
+    while (speakers.length < MAX_SPEAKERS) speakers.push(null);
+    const changed = [];
+    if (req.body?.all) {
+      // Stop every student from speaking
+      const list = listData(await peopleOf(m.id).where("canSpeak", "==", true).get()).filter((p) => p.role === "student" && p.id !== req.user.id);
+      for (const p of list) {
+        await peopleOf(m.id).doc(p.id).update({ canSpeak: false, canVideo: false });
+        changed.push(p.id);
+      }
+      speakers = speakers.map(() => null);
+    } else {
+      const uid = str(req.body?.userId, 60);
+      const p = (await peopleOf(m.id).doc(uid).get()).data();
+      if (!p || p.status !== "in") fail(404, "They aren't in the class");
+      if (uid === req.user.id) fail(400, "You can always speak");
+      if (req.body?.on) {
+        if (!speakers.some((s) => s?.uid === uid)) {
+          const free = speakers.indexOf(null);
+          if (free === -1) fail(400, `Only ${MAX_SPEAKERS} students can speak at a time. Stop someone else first.`, "speakers_full");
+          speakers[free] = { uid, name: p.name || "Student" };
+        }
+        await peopleOf(m.id).doc(uid).update({ canSpeak: true, canVideo: !!req.body.video, hand: false });
+      } else {
+        await peopleOf(m.id).doc(uid).update({ canSpeak: false, canVideo: false });
+        speakers = speakers.map((s) => (s?.uid === uid ? null : s));
+      }
+      changed.push(uid);
+    }
+    await roomRef(m.id).update({ speakers });
+    for (const uid of changed) await syncPerson(m.id, uid);
+    await pushRoom(m.id);
+    res.json({ ok: true, speakers });
+  })
+);
+
+// ---- Raise / lower a hand (your own; the host can lower anyone's, or everyone's) -----
+router.post(
+  "/meetings/:id/live/hand",
+  ah(async (req, res) => {
+    const m = await loadMeeting(req);
+    const room = (await roomRef(m.id).get()).data();
+    if (room?.status !== "live") fail(400, "The class isn't live");
+    const host = room.hostId === req.user.id;
+    let ids;
+    if (req.body?.all) {
+      if (!host) fail(403, "Only the person running this class can do this", "not_host");
+      ids = listData(await peopleOf(m.id).where("hand", "==", true).get()).map((p) => p.id);
+    } else {
+      const uid = req.body?.userId ? str(req.body.userId, 60) : req.user.id;
+      if (uid !== req.user.id && !host) fail(403, "Only the person running this class can do this", "not_host");
+      ids = [uid];
+    }
+    const on = !!req.body?.on && !req.body?.all && ids[0] === req.user.id;
+    for (const uid of ids) {
+      const ref = peopleOf(m.id).doc(uid);
+      const p = (await ref.get()).data();
+      if (!p || p.status !== "in") continue;
+      await ref.update(on ? { hand: true, handAt: nowIso() } : { hand: false });
+      await syncPerson(m.id, uid);
+    }
+    res.json({ ok: true });
+  })
+);
+
+// ---- Chat during the class (kept until the class's records are cleaned up) ----------
+const chatOf = (id) => roomRef(id).collection("chat");
+async function loadInClass(req) {
+  const m = await loadMeeting(req);
+  const room = (await roomRef(m.id).get()).data();
+  const me = (await peopleOf(m.id).doc(req.user.id).get()).data();
+  if (room?.status !== "live" || me?.status !== "in") fail(403, "You're not in this class", "not_in_class");
+  return { m, room, me };
+}
+const chatOut = (id, c) => ({ id, uid: c.uid, name: c.name, role: c.role, text: c.text, at: c.at?.toDate ? c.at.toDate().toISOString() : c.at });
+
+router.get(
+  "/meetings/:id/live/chat",
+  ah(async (req, res) => {
+    const { m } = await loadInClass(req);
+    const qs = await chatOf(m.id).orderBy("at", "desc").limit(200).get();
+    res.json({ messages: qs.docs.map((d) => chatOut(d.id, d.data())).reverse() });
+  })
+);
+
+router.post(
+  "/meetings/:id/live/chat",
+  ah(async (req, res) => {
+    const { m, room, me } = await loadInClass(req);
+    const text = String(req.body?.text || "").trim().slice(0, 500);
+    if (!text) fail(400, "Type a message");
+    if (room.chatOn === false && room.hostId !== req.user.id) fail(403, "The teacher has turned off chat for students", "chat_off");
+    const msg = { uid: req.user.id, name: me.name || req.user.name, role: me.role || req.user.role, text, at: nowIso() };
+    const ref = await chatOf(m.id).add(msg);
+    const out = chatOut(ref.id, msg);
+    await sendToRoom(m.id, "chat", out);
+    res.json({ message: out });
   })
 );
 
@@ -357,5 +503,51 @@ export async function closeForgottenRooms() {
   }
   return n;
 }
+
+// ---- Meeting server events (LiveKit webhook, signed with the API secret) ------------
+// A browser that drops off (closed laptop, lost network) is seen here within
+// seconds, so attendance closes at the real time; when it comes back, the person
+// is put back in the class with their rights (a reconnect uses the old join token).
+export const liveWebhook = Router();
+liveWebhook.post(
+  "/live/webhook",
+  express.raw({ type: () => true, limit: "256kb" }),
+  ah(async (req, res) => {
+    if (!livekitOn()) return res.status(404).end();
+    let ev;
+    try {
+      ev = await webhookReceiver().receive(Buffer.from(req.body || "").toString("utf8"), req.get("Authorization"));
+    } catch {
+      return res.status(401).end();
+    }
+    res.json({ ok: true });
+    const mid = ev.room?.name;
+    const uid = ev.participant?.identity;
+    if (!mid || !uid || !["participant_joined", "participant_left"].includes(ev.event)) return;
+    try {
+      const room = (await roomRef(mid).get()).data();
+      const ref = peopleOf(mid).doc(uid);
+      const p = (await ref.get()).data();
+      if (!room || !p) return;
+      const now = nowIso();
+      if (ev.event === "participant_left") {
+        if (p.status === "in" && room.status === "live" && room.hostId !== uid) {
+          await ref.update({ status: "left", hand: false, ...closeFields(p, now) });
+          await refreshCount(mid);
+        }
+        return;
+      }
+      // Joined (or rejoined after a drop)
+      if (p.status === "left" && room.status === "live" && p.admittedSession === room.sessionId) {
+        await ref.update(openFields(p, now, room.sessionId));
+        await refreshCount(mid);
+      }
+      await syncPerson(mid, uid);
+      await pushRoom(mid);
+    } catch (e) {
+      console.error("[live webhook]", e.message);
+    }
+  })
+);
 
 export default router;

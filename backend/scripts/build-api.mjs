@@ -12,7 +12,7 @@ import { fileURLToPath } from "url";
 
 const backend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(backend, "../deploy/api");
-const SITE = process.env.SILORA_SITE_URL || "https://silora-academy.web.app";
+const SITE = process.env.SILORA_SITE_URL || "https://siloraacademy.com";
 const REGION = "asia-south1";
 
 fs.rmSync(path.join(out, "portal"), { recursive: true, force: true });
@@ -51,6 +51,10 @@ const env = {
   // Storage plan: recordings capped at 1 GB, the rest of the 5 GB for learning materials
   STORAGE_TOTAL_GB: readEnv("STORAGE_TOTAL_GB") || "5",
   RECORDING_STORAGE_CAP_GB: readEnv("RECORDING_STORAGE_CAP_GB") || "1",
+  // Live classes on the LiveKit meeting server (own server); the secret is in Secret Manager
+  LIVEKIT_URL: readEnv("LIVEKIT_PUBLIC_URL") || "wss://live.siloraacademy.com",
+  LIVEKIT_API_URL: readEnv("LIVEKIT_PUBLIC_API_URL") || "https://live.siloraacademy.com",
+  LIVEKIT_API_KEY: readEnv("LIVEKIT_API_KEY"),
   // Cloud Scheduler runs the jobs (see job* functions)
   ENABLE_JOBS: "false",
 };
@@ -66,7 +70,7 @@ import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { setGlobalOptions } from "firebase-functions/v2";
 
-const SECRETS = ["SERVICE_ACCOUNT_JSON", "SMTP_PASS", "FILE_TOKEN_SECRET", "FILE_ENCRYPTION_KEY"];
+const SECRETS = ["SERVICE_ACCOUNT_JSON", "SMTP_PASS", "FILE_TOKEN_SECRET", "FILE_ENCRYPTION_KEY", "LIVEKIT_API_SECRET"];
 setGlobalOptions({ region: "${REGION}", secrets: SECRETS });
 
 function mapEnv() {
