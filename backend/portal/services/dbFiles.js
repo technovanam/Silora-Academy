@@ -13,9 +13,11 @@
 // Firestore keeps each record under 1 MiB, which is why files are split into pieces.
 // ============================================================================
 import crypto from "crypto";
-import { AggregateField } from "firebase-admin/firestore";
+import { AggregateField as FirestoreAggregateField } from "firebase-admin/firestore";
+import { AggregateField as PgAggregateField } from "../pgstore.js";
 import config from "../config.js";
-import { db, C } from "../firebase.js";
+import { db, C, usingPostgres } from "../firebase.js";
+const AggregateField = usingPostgres ? PgAggregateField : FirestoreAggregateField;
 import { fail } from "../util.js";
 
 export const CHUNK_BYTES = 900 * 1024;

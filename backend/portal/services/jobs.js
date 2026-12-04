@@ -10,7 +10,7 @@
 // ============================================================================
 import cron from "node-cron";
 import config from "../config.js";
-import { db, C } from "../firebase.js";
+import { db, C, bucket } from "../firebase.js";
 import { nowIso, addMinutes, listData, chunk, weekStartOf, plural } from "../util.js";
 import { getSettings, usersByRole } from "./core.js";
 import { notify, notifyAdmins, retryNotification, MAX_ATTEMPTS } from "./notify.js";
@@ -180,7 +180,7 @@ export function startJobs() {
   cron.schedule("*/5 * * * *", guarded("retry", retryFailed), tz);
   cron.schedule("23 * * * *", guarded("message-files", cleanupMessageFiles), tz);
   cron.schedule("*/10 * * * *", guarded("live-rooms", async () => { await closeForgottenRooms(); await finishAbandonedRecordings(); }), tz);
-  cron.schedule("41 * * * *", guarded("recordings", async () => { await cleanupRecordings(); await fixRecordings(); }), tz);
+  cron.schedule("41 * * * *", guarded("recordings", async () => { await cleanupRecordings(); await fixRecordings(); if (bucket.local) await bucket.cleanUploads(); }), tz);
   cron.schedule("0 2 * * *", guarded("nightly", async () => { await createBackup("Automatic daily backup"); await retentionCleanup(); }), tz);
   cron.schedule("0 9 * * *", guarded("alerts", sendInactivityAlerts), tz);
   cron.schedule("17 * * * *", guarded("attendance-forms", sendAttendanceReminders), tz);

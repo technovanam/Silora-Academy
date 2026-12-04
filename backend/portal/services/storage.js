@@ -73,7 +73,7 @@ export async function storageProvider() {
       bucketInfo = { bucket: bucket.name, location: "", storageClass: "" };
     }
   }
-  return { provider: config.useEmulators ? "Firebase Storage emulator (local)" : "Firebase Storage (Google Cloud Storage)", ...bucketInfo };
+  return { provider: bucket.local ? "Own server (disk)" : config.useEmulators ? "Firebase Storage emulator (local)" : "Firebase Storage (Google Cloud Storage)", ...bucketInfo };
 }
 
 /** Refuse a material upload (video/audio – the rest goes to the database) that doesn't fit. */

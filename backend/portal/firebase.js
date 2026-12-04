@@ -1,11 +1,16 @@
 // ============================================================================
-// FIREBASE ADMIN – Firestore, Auth and Storage (emulators in development)
+// FIREBASE ADMIN – Auth and push (Firebase); database + files on our server
+// ============================================================================
+// DATABASE_URL set → the database is PostgreSQL (pgstore.js), else Firestore.
+// STORAGE_DIR set  → files are on this server's disk (diskstore.js), else the bucket.
 // ============================================================================
 // config.js must load first: it points the Admin SDK at the emulators
 import config from "./config.js";
 import fs from "fs";
 import { initializeApp, cert, applicationDefault, getApps } from "firebase-admin/app";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, FieldValue as FirestoreFieldValue } from "firebase-admin/firestore";
+import { Store, FieldValue as PgFieldValue } from "./pgstore.js";
+import { DiskBucket } from "./diskstore.js";
 import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { getMessaging } from "firebase-admin/messaging";
@@ -27,13 +32,18 @@ function init() {
 const app = init();
 
 // Named database support: the production project uses a database called "default"
-export const db = config.firestoreDatabaseId && !config.useEmulators ? getFirestore(app, config.firestoreDatabaseId) : getFirestore(app);
+export const usingPostgres = !!config.databaseUrl;
+export const db = usingPostgres
+  ? new Store(config.databaseUrl)
+  : config.firestoreDatabaseId && !config.useEmulators
+    ? getFirestore(app, config.firestoreDatabaseId)
+    : getFirestore(app);
 db.settings({ ignoreUndefinedProperties: true });
+export const FieldValue = usingPostgres ? PgFieldValue : FirestoreFieldValue;
 
 export const auth = getAuth(app);
-export const bucket = getStorage(app).bucket();
+export const bucket = config.storageDir ? new DiskBucket(config.storageDir, { publicUrl: config.apiPublicUrl }) : getStorage(app).bucket();
 export const messaging = () => getMessaging(app);
-export { FieldValue };
 
 // Collection names in one place
 export const C = {

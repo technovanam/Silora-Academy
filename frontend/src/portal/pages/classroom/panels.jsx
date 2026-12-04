@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, Hand, Mic, MicOff, MoreVertical, Search, Send, ShieldCheck, Video, VideoOff, X } from "lucide-react";
 import { fmtDay, fmtTime } from "../../lib/format.js";
 import { sendChat, watchChat } from "../../lib/live.js";
+import * as LK from "../../lib/livekitEngine.js";
 import { Menu, Toggle, cx, useUi } from "../../ui/index.jsx";
 import { BigAvatar } from "./Stage.jsx";
 
@@ -127,6 +128,7 @@ export function useChat(ctx, mid, enabled = true) {
   const [state, setState] = useState({ list: [], ready: false });
   useEffect(() => {
     if (!ctx || !enabled) return;
+    if (ctx.eng?.isLiveKit) return LK.watchChat(ctx.eng, mid, (list) => setState({ list, ready: true }));
     return watchChat({ ...ctx, mid }, (list) => setState({ list, ready: true }), () => {});
   }, [ctx, mid, enabled]);
   return state;
@@ -146,7 +148,8 @@ export function ChatPanel({ ctx, mid, me, list, chatOn, isHost }) {
     if (!text.trim() || !me || !allowed) return;
     setBusy(true);
     try {
-      await sendChat({ ...ctx, mid }, me, text);
+      if (ctx?.eng?.isLiveKit) await LK.sendChat(ctx.eng, mid, text);
+      else await sendChat({ ...ctx, mid }, me, text);
       setText("");
     } catch {
       ui.toast("Message not sent. Try again.", "error");

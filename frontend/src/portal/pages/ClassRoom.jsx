@@ -14,6 +14,7 @@ import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
 import { fmtTime } from "../lib/format.js";
 import { HostEngine, MAX_SPEAKERS, ParticipantEngine, canRecord, canShareScreen, getCam, getMic, isMobile, liveDb, mediaErrorText, saveDevice } from "../lib/live.js";
+import * as LK from "../lib/livekitEngine.js";
 import { Board } from "../lib/board.js";
 import { ClassRecorder } from "../lib/recorder.js";
 import { Dialog, Loading, Menu, Segmented, cx, useUi } from "../ui/index.jsx";
@@ -71,7 +72,8 @@ export default function ClassRoom() {
       const r = await api.post(`/meetings/${id}/live/enter`, title ? { title } : {});
       // The host named the class: show the new title everywhere in the room
       if (title) setInfo((x) => (x.data ? { data: { ...x.data, meeting: { ...x.data.meeting, title, titlePending: false } } } : x));
-      setMedia(m || {});
+      // The meeting server's address and this person's join pass (none → browser-to-browser engine)
+      setMedia({ ...(m || {}), livekit: r.livekit || null });
       setRole(r.role);
       setPhase("room");
     } catch (e) {
@@ -406,17 +408,18 @@ function Finished({ reason, data, user, onAgain }) {
 }
 
 // ---------------------------------------------------------------- shared hooks
-function useEngine(make) {
+function useEngine(make, onLiveKit) {
   const [state, setState] = useState({ eng: null, ctx: null, error: null });
   const [, setVersion] = useState(0);
   useEffect(() => {
     let eng;
     let dead = false;
-    liveDb()
+    // On the meeting server nothing in the class needs Firestore
+    (onLiveKit ? Promise.resolve(null) : liveDb())
       .then((ctx) => {
         if (dead) return;
         eng = make(ctx, (v) => setVersion(v), (e) => setState((s) => ({ ...s, error: e })));
-        setState({ eng, ctx, error: null });
+        setState({ eng, ctx: onLiveKit ? { eng } : ctx, error: null });
       })
       .catch((e) => setState((s) => ({ ...s, error: e })));
     return () => {
@@ -606,16 +609,18 @@ function Room({ data, user, isHost, media, onDone }) {
   const sceneRef = useRef(null);
   const lastReact = useRef({});
 
+  const livekit = media?.livekit || null;
   const { eng, ctx, error } = useEngine((c, onChange, onError) => {
+    const opts = livekit ? { mid, uid: user.id, livekit, onChange, onError } : { ...c, mid, uid: user.id, onChange, onError };
     if (isHost) {
-      const e = new HostEngine({ ...c, mid, uid: user.id, onChange, onError });
+      const e = livekit ? new LK.HostEngine(opts) : new HostEngine(opts);
       e.start(media).catch(onError);
       return e;
     }
-    const e = new ParticipantEngine({ ...c, mid, uid: user.id, onChange, onError });
+    const e = livekit ? new LK.ParticipantEngine(opts) : new ParticipantEngine(opts);
     e.start({ cam: media?.cam });
     return e;
-  });
+  }, !!livekit);
   const checkNow = useClassSession(mid, data.pingSec, (r) => {
     if (r.status === "ended") onDone("ended");
     else if (!isHost && r.me === "removed") onDone("removed");
