@@ -1035,12 +1035,13 @@ function Room({ data, user, isHost, media, onDone }) {
   }
 
   // Host options for a student (tile menu and people list)
-  const full2 = eng.speakers?.every(Boolean);
+  const maxSpk = room?.maxSpeakers || MAX_SPEAKERS;
+  const full2 = (eng.speakers || []).filter(Boolean).length >= maxSpk;
   const hostMenu = (p) => {
     if (!isHost || !p || p.id === user.id || p.status !== "in") return [];
     const speaking = speakers.includes(p.id);
     return [
-      { label: full2 && !speaking ? `Let speak (${MAX_SPEAKERS} already speaking)` : "Let speak", icon: Mic, hidden: p.canSpeak && speaking, onClick: () => act(() => eng.allowSpeak(p.id, true, false)) },
+      { label: full2 && !speaking ? `Let speak (${maxSpk} already speaking)` : "Let speak", icon: Mic, hidden: p.canSpeak && speaking, onClick: () => act(() => eng.allowSpeak(p.id, true, false)) },
       { label: "Let speak with camera", icon: Video, hidden: p.canSpeak && p.canVideo && speaking, onClick: () => act(() => eng.allowSpeak(p.id, true, true)) },
       { label: "Stop speaking", icon: MicOff, hidden: !p.canSpeak || !["student", "guest"].includes(p.role), onClick: () => act(() => eng.allowSpeak(p.id, false)) },
       { label: "Lower hand", icon: Hand, hidden: !p.hand, onClick: () => act(() => eng.lowerHand(p.id)) },

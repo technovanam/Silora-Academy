@@ -26,7 +26,7 @@ import { logActivity } from "../services/core.js";
 import { finishAbandonedRecordings } from "./recordings.js";
 import { recomputeForMeeting } from "../services/teacherPayments.js";
 import express from "express";
-import { livekitOn, publicUrl, joinToken, updatePerson, pushRoom, sendToRoom, removeFromRoom, closeRoom, webhookReceiver } from "../services/livekit.js";
+import { LK_MAX_SPEAKERS, livekitOn, publicUrl, joinToken, updatePerson, pushRoom, sendToRoom, removeFromRoom, closeRoom, webhookReceiver } from "../services/livekit.js";
 
 const router = Router();
 export const OPEN_EARLY_MIN = 15; // the class can be opened this long before the start
@@ -350,13 +350,15 @@ router.post(
 );
 
 // ---- Host: who may speak (at most MAX_SPEAKERS students are heard by everyone) -------
-export const MAX_SPEAKERS = 2;
+export const MAX_SPEAKERS = 2; // old browser-to-browser engine
+const maxSpeakers = () => (livekitOn() ? LK_MAX_SPEAKERS : MAX_SPEAKERS);
 router.post(
   "/meetings/:id/live/speak",
   ah(async (req, res) => {
     const { m, room } = await loadAsHost(req);
-    let speakers = [...(room.speakers || [null, null])].slice(0, MAX_SPEAKERS);
-    while (speakers.length < MAX_SPEAKERS) speakers.push(null);
+    const max = maxSpeakers();
+    let speakers = [...(room.speakers || [null, null])].slice(0, max);
+    while (speakers.length < max) speakers.push(null);
     const changed = [];
     if (req.body?.all) {
       // Stop every student from speaking
@@ -374,7 +376,7 @@ router.post(
       if (req.body?.on) {
         if (!speakers.some((s) => s?.uid === uid)) {
           const free = speakers.indexOf(null);
-          if (free === -1) fail(400, `Only ${MAX_SPEAKERS} students can speak at a time. Stop someone else first.`, "speakers_full");
+          if (free === -1) fail(400, `Only ${max} students can speak at a time. Stop someone else first.`, "speakers_full");
           speakers[free] = { uid, name: p.name || "Student" };
         }
         await peopleOf(m.id).doc(uid).update({ canSpeak: true, canVideo: !!req.body.video, hand: false });

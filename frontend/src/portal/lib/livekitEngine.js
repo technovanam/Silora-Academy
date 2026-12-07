@@ -5,7 +5,7 @@
 // live.js (HostEngine / ParticipantEngine), so the class screens are unchanged:
 //   • the teacher's camera, microphone and shared screen go to everyone
 //   • a student's microphone is sent only after the teacher lets them speak
-//     (the server enforces it); at most two speakers are heard by everyone
+//     (the server enforces it); at most room.maxSpeakers (15) speakers are heard by everyone
 //   • a student's camera is seen by the teacher only – unless they are one of
 //     the speakers (their browser tells the server who may receive it)
 //   • whiteboard, reactions and chat travel as data messages
@@ -558,7 +558,7 @@ export class ParticipantEngine extends LkEngine {
           teacherAudio: this.streamOf("ta", this.remoteTrack(host, Track.Source.Microphone)),
           teacherVideo: this.streamOf("tv", this.remoteTrack(host, Track.Source.Camera)),
           screen: this.streamOf("ts", this.remoteTrack(host, Track.Source.ScreenShare)),
-          speakers: [0, 1].map((i) => ({ audio: this.streamOf(`sa${i}`, this.remoteTrack(spk[i], Track.Source.Microphone)), video: this.streamOf(`sv${i}`, this.remoteTrack(spk[i], Track.Source.Camera)) })),
+          speakers: speakers.map((_, i) => ({ audio: this.streamOf(`sa${i}`, this.remoteTrack(spk[i], Track.Source.Microphone)), video: this.streamOf(`sv${i}`, this.remoteTrack(spk[i], Track.Source.Camera)) })),
         }
       : null;
 
