@@ -19,6 +19,9 @@ const env = process.env;
 export const livekitOn = () => !!(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET && env.LIVEKIT_URL);
 // The address browsers connect to (wss://live.example.com) and the one this API uses (local)
 export const publicUrl = () => env.LIVEKIT_URL;
+// Students the teacher can let speak at the same time (the media server has no fixed slots;
+// the old browser-to-browser engine had two)
+export const LK_MAX_SPEAKERS = 15;
 const apiUrl = () => env.LIVEKIT_API_URL || "http://127.0.0.1:7880";
 
 let svc;
@@ -110,6 +113,7 @@ export function publicRoom(r) {
     startedAt: r.startedAt || null,
     endedAt: r.endedAt || null,
     speakers: r.speakers || [null, null],
+    maxSpeakers: LK_MAX_SPEAKERS,
     board: !!r.board,
     allowDraw: !!r.allowDraw,
     chatOn: r.chatOn !== false,
