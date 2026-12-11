@@ -34,7 +34,7 @@ export const webhookReceiver = () => (rx ||= new WebhookReceiver(env.LIVEKIT_API
 export function permsFor(p) {
   if (p.status !== "in") return { canSubscribe: false, canPublish: false, canPublishData: false, canPublishSources: [], canUpdateMetadata: false };
   const sources = [TrackSource.CAMERA];
-  if (p.isHost) sources.push(TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE);
+  if (p.isHost) sources.push(TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO); // + the device sound shared with the screen
   else if (p.canSpeak) sources.push(TrackSource.MICROPHONE);
   return { canSubscribe: true, canPublish: true, canPublishData: true, canPublishSources: sources, canUpdateMetadata: false };
 }

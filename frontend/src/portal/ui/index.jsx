@@ -697,7 +697,7 @@ export function UiProvider({ children }) {
   const confirm = useCallback((opts) => new Promise((resolve) => setConfirm({ ...opts, resolve })), []);
   const value = useMemo(() => ({ toast, confirm, error: (e) => toast(e?.message || String(e), "error") }), [toast, confirm]);
   const finish = async (ok) => {
-    if (ok && confirmState.onConfirm) {
+    if (ok === true && confirmState.onConfirm) {
       setBusy(true);
       try {
         await confirmState.onConfirm();
@@ -716,13 +716,13 @@ export function UiProvider({ children }) {
       {children}
       <Dialog
         open={!!confirmState}
-        onClose={() => finish(false)}
+        onClose={() => finish(confirmState?.closeValue !== undefined ? confirmState.closeValue : false)}
         title={confirmState?.title || "Are you sure?"}
         size="sm"
         footer={
           <>
             <Button variant="outline" onClick={() => finish(false)} disabled={busy}>
-              Cancel
+              {confirmState?.cancelLabel || "Cancel"}
             </Button>
             <Button variant={confirmState?.danger ? "danger" : "primary"} onClick={() => finish(true)} loading={busy}>
               {confirmState?.confirmLabel || "Confirm"}

@@ -15,9 +15,12 @@
 // The API decides who is in the class: waiting / admitted / speaking rights
 // come from it as participant attributes, the class options as room metadata.
 // ============================================================
-import { Room, RoomEvent, Track, ConnectionState, DisconnectReason, VideoQuality, VideoPresets } from "livekit-client";
+import { Room, RoomEvent, Track, ConnectionState, DisconnectReason, VideoQuality, VideoPresets, AudioPresets } from "livekit-client";
 import { api } from "./api.js";
 import { getMic, getCam, saveDevice, mediaErrorText } from "./live.js";
+
+// Sound shared with the screen (videos, music): stereo, high quality, never paused in quiet parts
+const SCREEN_AUDIO = { audioPreset: AudioPresets.musicHighQualityStereo, forceStereo: true, dtx: false, red: true };
 
 const MAX_DATA = 14000; // bigger messages go as a text stream (split up by LiveKit)
 const BIG_TOPIC = "class-big";
@@ -294,6 +297,8 @@ export class HostEngine extends LkEngine {
     this.mic = null;
     this.cam = null;
     this.screen = null;
+    this.screenAudio = null; // device sound shared with the screen
+    this.canShareAudio = true;
     this.micOn = false;
     this.camOn = false;
     this.peerOpenFns = new Set();
@@ -318,6 +323,7 @@ export class HostEngine extends LkEngine {
     await this.muteMic(this.mic, this.micOn);
     if (this.camOn && this.cam) await this.publish(this.cam, Track.Source.Camera, { simulcast: true, videoEncoding: { maxBitrate: 700_000, maxFramerate: 24 } });
     if (this.screen) await this.publish(this.screen, Track.Source.ScreenShare, { simulcast: false });
+    if (this.screenAudio) await this.publish(this.screenAudio, Track.Source.ScreenShareAudio, SCREEN_AUDIO);
     this.emit();
   }
 
@@ -436,20 +442,40 @@ export class HostEngine extends LkEngine {
     this.refresh();
   }
 
-  async setScreen(on) {
+  /** Present the screen. withAudio: also send the device's sound (a YouTube video, etc.).
+   *  The browser only gives sound for a tab (tick "Also share tab audio") or, on Windows /
+   *  ChromeOS, the entire screen ("Also share system audio") – never for a single window.
+   *  Returns { audio: true|false } – whether sound is actually being shared. */
+  async setScreen(on, { withAudio = false } = {}) {
     if (on && !this.screen) {
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10, max: 15 }, width: { max: 1280 }, height: { max: 720 } }, audio: false });
+      const video = { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } };
+      // Sound as it is: no echo cancelling / noise removal / volume levelling (made for voices, it spoils music)
+      const audio = withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false;
+      let s;
+      try {
+        s = await navigator.mediaDevices.getDisplayMedia({ video, audio, ...(withAudio ? { systemAudio: "include", windowAudio: "system", suppressLocalAudioPlayback: false } : {}) });
+      } catch (e) {
+        if (!withAudio || e?.name === "NotAllowedError") throw e;
+        s = await navigator.mediaDevices.getDisplayMedia({ video, audio: false }); // a browser that can't share sound
+      }
       const track = s.getVideoTracks()[0];
-      track.contentHint = "detail";
+      // Moving pictures (a video) get smooth motion; a still page gets sharp text
+      track.contentHint = withAudio ? "motion" : "detail";
       track.addEventListener("ended", () => this.setScreen(false));
       this.screen = track;
-      await this.publish(track, Track.Source.ScreenShare, { simulcast: false });
+      this.screenAudio = s.getAudioTracks()[0] || null;
+      await this.publish(track, Track.Source.ScreenShare, { simulcast: false, videoEncoding: withAudio ? { maxBitrate: 2_500_000, maxFramerate: 30 } : { maxBitrate: 1_500_000, maxFramerate: 15 } });
+      if (this.screenAudio) await this.publish(this.screenAudio, Track.Source.ScreenShareAudio, SCREEN_AUDIO);
     } else if (!on && this.screen) {
       await this.unpublish(Track.Source.ScreenShare);
+      await this.unpublish(Track.Source.ScreenShareAudio);
       this.screen.stop();
+      this.screenAudio?.stop();
       this.screen = null;
+      this.screenAudio = null;
     }
     this.refresh();
+    return { audio: !!this.screenAudio };
   }
 
   // ---- who may speak (the API keeps the list and the rights) ----
@@ -469,7 +495,7 @@ export class HostEngine extends LkEngine {
 
   close() {
     super.close();
-    [this.mic, this.cam, this.screen].forEach((t) => t?.stop());
+    [this.mic, this.cam, this.screen, this.screenAudio].forEach((t) => t?.stop());
   }
 }
 
@@ -558,6 +584,7 @@ export class ParticipantEngine extends LkEngine {
           teacherAudio: this.streamOf("ta", this.remoteTrack(host, Track.Source.Microphone)),
           teacherVideo: this.streamOf("tv", this.remoteTrack(host, Track.Source.Camera)),
           screen: this.streamOf("ts", this.remoteTrack(host, Track.Source.ScreenShare)),
+          screenAudio: this.streamOf("tsa", this.remoteTrack(host, Track.Source.ScreenShareAudio)),
           speakers: speakers.map((_, i) => ({ audio: this.streamOf(`sa${i}`, this.remoteTrack(spk[i], Track.Source.Microphone)), video: this.streamOf(`sv${i}`, this.remoteTrack(spk[i], Track.Source.Camera)) })),
         }
       : null;
