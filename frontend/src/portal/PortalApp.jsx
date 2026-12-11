@@ -8,6 +8,7 @@ import { AuthProvider, useAuth, can } from "./lib/auth.jsx";
 import { UiProvider, Loading, Empty } from "./ui/index.jsx";
 import { ShieldOff } from "lucide-react";
 import PortalLayout from "./PortalLayout.jsx";
+import { AutoUpdate } from "./lib/update.js";
 
 const ClassRoom = lazyPage(() => import("./pages/ClassRoom.jsx"));
 // Each page file loads when it is first opened, so students and teachers never
@@ -122,6 +123,7 @@ export default function PortalApp() {
     <AuthProvider>
       <UiProvider>
         <Title />
+        <AutoUpdate />
         <Suspense fallback={<Loading className="min-h-svh" />}>
         <Routes>
           <Route path="login" element={<LoginPage />} />

@@ -106,6 +106,15 @@ export class DiskBucket {
     }
   }
   /** Close an upload with what has arrived (the browser couldn't finish it) */
+  /** Is a browser still sending pieces? (a piece arrived within the last `ms`) */
+  async uploadActive(uri, ms = 60000) {
+    try {
+      const st = await fsp.stat(this._upPaths(this._idOf(uri)).part);
+      return Date.now() - st.mtimeMs < ms;
+    } catch {
+      return false;
+    }
+  }
   async finishUpload(uri) {
     try {
       await this._finish(this._idOf(uri));
@@ -143,7 +152,14 @@ export class DiskBucket {
         return res.status(400).json({ error: "Content-Range required" });
       }
       const total = m[3] === "*" ? null : Number(m[3]);
-      let size = (await fsp.stat(paths.part)).size;
+      const gone = () => res.status(404).json({ error: "Upload not found or already finished" });
+      let size;
+      try {
+        size = (await fsp.stat(paths.part)).size;
+      } catch {
+        req.resume();
+        return gone(); // closed in the meantime (the class ended and the recording was saved)
+      }
       const reply = async () => {
         if (total != null && size === total) {
           await this._finish(req.params.id);
@@ -179,7 +195,11 @@ export class DiskBucket {
         ws.destroy();
         return res.status(500).json({ error: "Upload interrupted" });
       }
-      size = (await fsp.stat(paths.part)).size;
+      try {
+        size = (await fsp.stat(paths.part)).size;
+      } catch {
+        return gone();
+      }
       if (size !== end + 1) {
         await fsp.truncate(paths.part, start);
         return res.status(400).json({ error: "Piece size does not match Content-Range" });

@@ -11,20 +11,28 @@
 // ============================================================================
 import net from "net";
 import path from "path";
+import os from "os";
+import fsp from "fs/promises";
+import { execFile } from "child_process";
 import config from "../config.js";
 import { bucket } from "../firebase.js";
 import { fail, signToken } from "../util.js";
 import { putDbFile, dbFileInfo, readDbFile, deleteDbFiles, assertDbSpace } from "./dbFiles.js";
 
+// iPhone / Samsung photos (HEIC/HEIF): an "ftyp" box with an image brand
+const isHeic = (b) => b.slice(4, 8).toString() === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1|heif)$/.test(b.slice(8, 12).toString());
 const SIGNATURES = {
-  pdf: (b) => b.slice(0, 4).toString() === "%PDF",
+  // The PDF standard allows the header anywhere in the first 1024 bytes (phone scanner apps
+  // often put a few bytes before it)
+  pdf: (b) => b.subarray(0, 1024).includes("%PDF-"),
   png: (b) => b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
   jpg: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   gif: (b) => b.slice(0, 4).toString() === "GIF8",
   webp: (b) => b.slice(0, 4).toString() === "RIFF" && b.slice(8, 12).toString() === "WEBP",
   zip: (b) => b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05),
   ole: (b) => b.slice(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])),
-  mp4: (b) => b.slice(4, 8).toString() === "ftyp",
+  mp4: (b) => b.slice(4, 8).toString() === "ftyp" && !isHeic(b),
+  heic: (b) => isHeic(b),
   webm: (b) => b.slice(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
   mp3: (b) => b.slice(0, 3).toString() === "ID3" || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
   wav: (b) => b.slice(0, 4).toString() === "RIFF" && b.slice(8, 12).toString() === "WAVE",
@@ -45,6 +53,8 @@ export const MATERIAL_TYPES = {
   png: ["png", "image/png", "Image"],
   jpg: ["jpg", "image/jpeg", "Image"],
   jpeg: ["jpg", "image/jpeg", "Image"],
+  heic: ["heic", "image/heic", "Image"],
+  heif: ["heic", "image/heif", "Image"],
   gif: ["gif", "image/gif", "Image"],
   webp: ["webp", "image/webp", "Image"],
   mp4: ["mp4", "video/mp4", "Video"],
@@ -65,17 +75,79 @@ export function safeFileName(name) {
   return base.replace(/[^\w.\- ()]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "file";
 }
 
-/** Validate an uploaded buffer. Returns { ext, contentType, label }. Throws 400 on failure. */
-function validateFile(buffer, originalName, allowed = MATERIAL_TYPES, maxMb = config.maxMaterialMb) {
+/**
+ * What a file really is, from its content (for files whose name has no or the wrong
+ * extension – phones often hand over "Document" or "IMG_2045" without one).
+ * Returns an extension, or "" when it can't be told safely.
+ */
+function sniffExt(buffer) {
+  const head = buffer.subarray(0, 8192);
+  if (SIGNATURES.pdf(head)) return "pdf";
+  if (SIGNATURES.png(head)) return "png";
+  if (SIGNATURES.jpg(head)) return "jpg";
+  if (SIGNATURES.gif(head)) return "gif";
+  if (SIGNATURES.webp(head)) return "webp";
+  if (isHeic(head)) return "heic";
+  if (SIGNATURES.webm(head)) return "webm";
+  if (SIGNATURES.mp4(head)) return "mp4";
+  if (SIGNATURES.zip(head)) {
+    // Office files are ZIPs; the folder names inside tell which kind
+    const all = buffer.toString("latin1");
+    return all.includes("word/") ? "docx" : all.includes("xl/") ? "xlsx" : all.includes("ppt/") ? "pptx" : "zip";
+  }
+  if (SIGNATURES.ole(head)) {
+    const all = buffer.toString("utf16le");
+    return all.includes("WordDocument") ? "doc" : all.includes("Workbook") ? "xls" : all.includes("PowerPoint Document") ? "ppt" : "";
+  }
+  return "";
+}
+
+/** Validate an uploaded buffer. Returns { ext, contentType, label, fileName }. Throws 400 on failure.
+ *  A file whose name has no or the wrong extension is accepted when its content is one of the
+ *  allowed types; fileName then gets the right extension. */
+export function validateFile(buffer, originalName, allowed = MATERIAL_TYPES, maxMb = config.maxMaterialMb) {
   if (!buffer?.length) fail(400, "The file is empty");
   if (buffer.length > maxMb * 1024 * 1024) fail(400, `File is too large (max ${maxMb} MB)`);
-  const ext = path.extname(originalName || "").slice(1).toLowerCase();
-  const rule = allowed[ext];
-  if (!rule) fail(400, `This file type isn't allowed. Allowed: ${Object.keys(allowed).join(", ")}`);
   const head = buffer.subarray(0, 8192);
   if (BLOCKED_SIGNATURES.some((f) => f(head))) fail(400, "Executable or script files aren't allowed");
-  if (!SIGNATURES[rule[0]](head)) fail(400, `The file content doesn't match a .${ext} file`);
-  return { ext, contentType: rule[1], label: rule[2] };
+  const fileName = safeFileName(originalName);
+  const ext = path.extname(fileName).slice(1).toLowerCase();
+  const rule = allowed[ext];
+  if (rule && SIGNATURES[rule[0]](head)) return { ext, contentType: rule[1], label: rule[2], fileName };
+  const real = sniffExt(buffer);
+  const realRule = real && allowed[real];
+  if (realRule && SIGNATURES[realRule[0]](head)) {
+    const base = rule || !ext ? (ext ? fileName.slice(0, -(ext.length + 1)) : fileName) : fileName;
+    return { ext: real, contentType: realRule[1], label: realRule[2], fileName: `${base || "file"}.${real}` };
+  }
+  if (!rule) fail(400, `This file type isn't allowed. Allowed: ${Object.keys(allowed).join(", ")}`);
+  fail(400, `The file content doesn't match a .${ext} file`);
+}
+
+/** iPhone / Samsung HEIC photos → JPEG, so every browser can show them. null if no tool for it. */
+let heicTool;
+function run(cmd, args) {
+  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 60000 }, (e) => (e ? reject(e) : resolve())));
+}
+async function heicToJpeg(buffer) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "heic-"));
+  const src = path.join(dir, "in.heic");
+  const out = path.join(dir, "out.jpg");
+  try {
+    await fsp.writeFile(src, buffer);
+    for (const [cmd, args] of heicTool ? [heicTool] : [["heif-dec", ["-q", "88", src, out]], ["heif-convert", ["-q", "88", src, out]]]) {
+      try {
+        await run(cmd, args.map((a) => (a.endsWith("in.heic") ? src : a.endsWith("out.jpg") ? out : a)));
+        heicTool = [cmd, args];
+        return await fsp.readFile(out);
+      } catch {
+        /* try the next tool */
+      }
+    }
+    return null;
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /**
@@ -124,23 +196,30 @@ export function storesInDatabase(originalName) {
 /** Validate + scan + store. Returns file metadata to save in Firestore. */
 export async function storeUpload(storagePath, file, allowed = MATERIAL_TYPES, maxMb) {
   const info = validateFile(file.buffer, file.originalname, allowed, maxMb);
+  if (info.ext === "heic") {
+    const jpg = await heicToJpeg(file.buffer).catch(() => null);
+    if (jpg?.length) {
+      file = { ...file, buffer: jpg };
+      Object.assign(info, { ext: "jpg", contentType: "image/jpeg", fileName: info.fileName.replace(/\.[^.]+$/, "") + ".jpg" });
+    } else info.label = "Photo (HEIC)"; // kept as it is: downloadable, not shown inline
+  }
   const scan = await scanBuffer(file.buffer);
   if (scan.status === "infected") fail(400, "This file was blocked by the malware scanner");
   const inDb = !STORAGE_KINDS.has(info.label);
   if (inDb) {
     await assertDbSpace(file.buffer.length);
-    await putDbFile(storagePath, file.buffer, { contentType: info.contentType, fileName: safeFileName(file.originalname) });
+    await putDbFile(storagePath, file.buffer, { contentType: info.contentType, fileName: info.fileName });
   } else {
     await bucket.file(storagePath).save(file.buffer, {
       contentType: info.contentType,
       resumable: false,
-      metadata: { metadata: { originalName: safeFileName(file.originalname), scan: scan.status } },
+      metadata: { metadata: { originalName: info.fileName, scan: scan.status } },
     });
   }
   return {
     store: inDb ? "database" : "storage",
     path: storagePath,
-    fileName: safeFileName(file.originalname),
+    fileName: info.fileName,
     contentType: info.contentType,
     kind: info.label,
     size: file.buffer.length,

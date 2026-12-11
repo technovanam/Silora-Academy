@@ -28,7 +28,18 @@ export function AudioOut({ stream }) {
     const sink = savedDevices().speaker;
     if (sink && el.setSinkId) el.setSinkId(sink).catch(() => {});
     // Only a blocked autoplay needs a tap; other errors (a new stream arriving) don't
-    el.play().catch((e) => e?.name === "NotAllowedError" && window.dispatchEvent(new Event("live:sound-blocked")));
+    const start = () => el.play().catch((e) => e?.name === "NotAllowedError" && window.dispatchEvent(new Event("live:sound-blocked")));
+    start();
+    // Sound that arrives later (the teacher shares a video with sound): make sure it really plays
+    const again = setTimeout(() => {
+      if (el.paused && stream.getAudioTracks().length) start();
+    }, 1500);
+    const onTrack = () => el.paused && start();
+    stream.addEventListener?.("addtrack", onTrack);
+    return () => {
+      clearTimeout(again);
+      stream.removeEventListener?.("addtrack", onTrack);
+    };
   }, [stream]);
   return <audio ref={ref} autoPlay data-live-audio="" className="hidden" />;
 }
@@ -38,7 +49,19 @@ export function SoundUnlock() {
   useEffect(() => {
     const on = () => setBlocked(true);
     window.addEventListener("live:sound-blocked", on);
-    return () => window.removeEventListener("live:sound-blocked", on);
+    // Phones only let sound start from a tap: every tap in the class restarts any class sound
+    // that isn't playing (e.g. a video the teacher shared after the student joined)
+    const resume = () =>
+      document.querySelectorAll("audio[data-live-audio]").forEach((a) => {
+        if (a.paused && a.srcObject?.getAudioTracks?.().length) a.play().catch(() => {});
+      });
+    document.addEventListener("pointerdown", resume, true);
+    document.addEventListener("keydown", resume, true);
+    return () => {
+      window.removeEventListener("live:sound-blocked", on);
+      document.removeEventListener("pointerdown", resume, true);
+      document.removeEventListener("keydown", resume, true);
+    };
   }, []);
   if (!blocked) return null;
   return (
@@ -51,6 +74,52 @@ export function SoundUnlock() {
     >
       <Volume2 className="h-4 w-4" /> Tap to turn on sound
     </button>
+  );
+}
+
+// ---- Teacher: "presenting, with sound" + a live meter of the shared sound -------
+// If nothing is heard for a while, say so – the teacher can then fix it (start the video,
+// or share again and tick "Also share tab audio") instead of the students missing out.
+export function PresentingBadge({ track }) {
+  const [level, setLevel] = useState(0);
+  const [quiet, setQuiet] = useState(0);
+  useEffect(() => {
+    if (!track) return;
+    let ac;
+    try {
+      ac = new AudioContext();
+    } catch {
+      return;
+    }
+    const an = ac.createAnalyser();
+    an.fftSize = 1024;
+    const src = ac.createMediaStreamSource(new MediaStream([track]));
+    src.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    let silent = 0;
+    const t = setInterval(() => {
+      if (ac.state === "suspended") ac.resume().catch(() => {});
+      an.getFloatTimeDomainData(buf);
+      const rms = Math.sqrt(buf.reduce((n, x) => n + x * x, 0) / buf.length);
+      silent = rms < 0.003 ? silent + 0.5 : 0;
+      setLevel(rms);
+      setQuiet(silent);
+    }, 500);
+    return () => {
+      clearInterval(t);
+      src.disconnect();
+      ac.close().catch(() => {});
+    };
+  }, [track]);
+  const base = "rounded-full bg-[#3c4043]/95 px-3 py-1.5 text-xs font-medium shadow";
+  if (!track) return <span className={base}>You are presenting to everyone</span>;
+  const bars = [0.004, 0.02, 0.06, 0.15].map((th, i) => <span key={i} className={cx("w-1 rounded-sm transition-all", level > th ? "bg-[#81c995]" : "bg-white/25")} style={{ height: 4 + i * 3 }} />);
+  return (
+    <span className={cx(base, "inline-flex items-center gap-2", quiet >= 8 && "bg-[#5c3a00]/95")} data-testid="presenting-sound">
+      <span>You are presenting to everyone, with sound</span>
+      <span className="inline-flex items-end gap-0.5" aria-hidden="true">{bars}</span>
+      {quiet >= 8 && <span className="text-[#fdd663]">No sound yet – play the video in the shared tab</span>}
+    </span>
   );
 }
 

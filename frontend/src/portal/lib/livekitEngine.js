@@ -20,7 +20,8 @@ import { api } from "./api.js";
 import { getMic, getCam, saveDevice, mediaErrorText } from "./live.js";
 
 // Sound shared with the screen (videos, music): stereo, high quality, never paused in quiet parts
-const SCREEN_AUDIO = { audioPreset: AudioPresets.musicHighQualityStereo, forceStereo: true, dtx: false, red: true };
+// (no RED: plain Opus plays on every phone and browser)
+const SCREEN_AUDIO = { audioPreset: AudioPresets.musicHighQualityStereo, forceStereo: true, dtx: false, red: false };
 
 const MAX_DATA = 14000; // bigger messages go as a text stream (split up by LiveKit)
 const BIG_TOPIC = "class-big";

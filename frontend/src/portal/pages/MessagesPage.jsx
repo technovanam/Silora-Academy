@@ -15,7 +15,7 @@ import { fmtDate, fmtSize, fmtTime, fromNow } from "../lib/format.js";
 import { Avatar, Button, Card, Dialog, Empty, ErrorBox, IconButton, Loading, Menu, PageHeader, SearchInput, Segmented, cx, useUi } from "../ui/index.jsx";
 import { GroupAvatar, GroupDialog, MembersDialog, MessageInfoDialog } from "./GroupChat.jsx";
 
-const ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mp3,.m4a,.zip";
+const ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.png,.jpg,.jpeg,.gif,.webp,.heic,.heif,.mp4,.webm,.mp3,.m4a,.zip,application/pdf,image/*";
 const MAX_MB = 25;
 const THREAD_POLL_MS = 4000;
 const LIST_POLL_MS = 12000;
@@ -667,7 +667,7 @@ function Attachment({ file, mine, convId, messageId, base }) {
   const ui = useUi();
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
-  const isImage = file.contentType?.startsWith("image/");
+  const isImage = file.contentType?.startsWith("image/") && !/hei[cf]/.test(file.contentType); // HEIC: download only
   const linkPath = `${base}/conversations/${convId}/messages/${messageId}/link`;
 
   useEffect(() => {
