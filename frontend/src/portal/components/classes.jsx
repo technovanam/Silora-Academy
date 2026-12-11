@@ -7,7 +7,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Clock, PenLine, Repeat, Rotate
 import { api } from "../lib/api.js";
 import { canTeach } from "../lib/assign.js";
 import { SubjectSelect } from "../lib/subjects.jsx";
-import { fmtDay, fmtTime, fromLocalInput, toLocalInput, plural } from "../lib/format.js";
+import { fmtDay, fmtDuration, fmtTime, fromLocalInput, toLocalInput, plural } from "../lib/format.js";
 import { Badge, Button, Dialog, Field, Input, Notice, Segmented, Select, Textarea, cx, useUi } from "../ui/index.jsx";
 
 export const MAX_GROUP = 30; // same as MAX_CLASS_SIZE on the backend
@@ -256,6 +256,48 @@ const DURATIONS = [
   [90, "1 h 30 min"],
   [120, "2 hours"],
 ].map(([value, label]) => ({ value, label }));
+const MIN_DURATION = 15;
+const MAX_DURATION = 240;
+// Duration: the usual lengths, or "Custom" with hours + minutes (e.g. 1 hour 2 minutes)
+function DurationField({ value, onChange, disabled }) {
+  const v = value === undefined || value === null || value === "" ? 60 : Number(value) || 0;
+  const [custom, setCustom] = useState(() => !DURATIONS.some((d) => d.value === v));
+  const h = Math.floor(v / 60);
+  const m = v % 60;
+  const num = (x, max) => Math.min(max, Math.max(0, Math.floor(Number(x?.target ? x.target.value : x) || 0)));
+  const bad = v < MIN_DURATION || v > MAX_DURATION;
+  return (
+    <div className="space-y-2">
+      <Select
+        value={custom ? "custom" : v}
+        onChange={(x) => {
+          if (x === "custom") return setCustom(true);
+          setCustom(false);
+          onChange(Number(x));
+        }}
+        options={[...DURATIONS, { value: "custom", label: "Custom (hours + minutes)" }]}
+        disabled={disabled}
+      />
+      {custom && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-sm text-slate-600">
+            <div className="w-20 shrink-0">
+              <Input type="number" inputMode="numeric" min={0} max={4} value={h} onChange={(e) => onChange(num(e, 4) * 60 + m)} disabled={disabled} aria-label="Hours" />
+            </div>
+            <span>hours</span>
+            <div className="ml-2 w-20 shrink-0">
+              <Input type="number" inputMode="numeric" min={0} max={59} value={m} onChange={(e) => onChange(h * 60 + num(e, 59))} disabled={disabled} aria-label="Minutes" />
+            </div>
+            <span>minutes</span>
+          </div>
+          <p className={cx("text-xs", bad ? "text-rose-600" : "text-slate-500")}>
+            {bad ? `Choose between ${MIN_DURATION} minutes and ${MAX_DURATION / 60} hours.` : `The class runs for ${fmtDuration(v)}.`}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 // ---- Repeat weekly -----------------------------------------------------------------
 // Pick the weekdays and an end date; every class between the first date and the end
 // date on those days is listed below, where single dates can be removed (or given
@@ -442,6 +484,7 @@ export function ClassFormDialog({ open, onClose, onSaved, mode, students = [], t
     setError(null);
     if (!f.subject) return setError("Choose the subject");
     if (!f.studentIds?.length) return setError("Choose at least one student");
+    if (!(f.durationMin >= MIN_DURATION && f.durationMin <= MAX_DURATION)) return setError(`The class must be between ${MIN_DURATION} minutes and ${MAX_DURATION / 60} hours long`);
     if (weekly && !(f.days || []).length) return setError("Choose the days of the week");
     if (weekly && !f.endDate) return setError("Choose the end date");
     if (weekly && !series.length) return setError("There are no classes to create – check the days and the end date");
@@ -518,7 +561,7 @@ export function ClassFormDialog({ open, onClose, onSaved, mode, students = [], t
           <Input type="datetime-local" value={f.startAt || ""} onChange={set("startAt")} required disabled={timeLocked} />
         </Field>
         <Field label="Duration">
-          <Select value={f.durationMin} onChange={set("durationMin")} options={DURATIONS} disabled={timeLocked} />
+          <DurationField value={f.durationMin} onChange={set("durationMin")} disabled={timeLocked} />
         </Field>
         {!editing && (
           <div className="space-y-3 sm:col-span-2">

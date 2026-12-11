@@ -94,3 +94,9 @@ export const roleLabel ={ admin: "Admin", teacher: "Teacher", student: "Student"
 
 // "1 class", "2 classes": a count with the right singular/plural word
 export const plural = (n, one, many = `${one}s`) => `${n ?? 0} ${Number(n) === 1 ? one : many}`;
+
+// 62 → "1 hour 2 minutes"
+export const fmtDuration = (min) => {
+  const h = Math.floor(min / 60), m = min % 60;
+  return [h && `${h} hour${h > 1 ? "s" : ""}`, m && `${m} minute${m > 1 ? "s" : ""}`].filter(Boolean).join(" ") || "0 minutes";
+};

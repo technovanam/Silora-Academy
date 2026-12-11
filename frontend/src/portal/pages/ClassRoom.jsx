@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
-import { fmtTime } from "../lib/format.js";
+import { fmtDuration, fmtTime } from "../lib/format.js";
 import { HostEngine, MAX_SPEAKERS, ParticipantEngine, canRecord, canShareScreen, getCam, getMic, isMobile, liveDb, mediaErrorText, saveDevice } from "../lib/live.js";
 import * as LK from "../lib/livekitEngine.js";
 import { Board } from "../lib/board.js";
@@ -392,7 +392,7 @@ function Finished({ reason, data, user, onAgain }) {
   const mins = data.meeting.durationMin;
   const t = {
     left: ["You left the class", ""],
-    ended: over ? ["The class has ended", `Its scheduled time${mins ? ` (${mins} minutes)` : ""} is over. Thanks for joining.`] : ["The class has ended", "Thanks for joining."],
+    ended: over ? ["The class has ended", `Its scheduled time${mins ? ` (${fmtDuration(mins)})` : ""} is over. Thanks for joining.`] : ["The class has ended", "Thanks for joining."],
     removed: ["You were removed from this class", "Ask your teacher if you think this was a mistake."],
     denied: ["You can't join this class", "The teacher didn't let you in. You can ask again."],
   }[reason] || ["You left the class", ""];
@@ -889,10 +889,27 @@ function Room({ data, user, isHost, media, onDone }) {
   const toggleCam = () => act(() => eng.setCam(!camOn));
   const toggleScreen = () =>
     act(async () => {
-      if (!eng.screen && room?.board) await eng.setRoom({ board: false });
-      await eng.setScreen(!eng.screen).catch((e) => {
+      if (eng.screen) return eng.setScreen(false);
+      // Ask first whether the device's sound (a YouTube video, music…) goes along
+      let withAudio = false;
+      if (eng.canShareAudio) {
+        const answer = await ui.confirm({
+          title: "Share your device's sound too?",
+          message: "Choose \"With sound\" to play a video (like YouTube) or other audio to your students. In the next window, pick the Chrome tab and tick \"Also share tab audio\" – or pick Entire screen and turn on \"Also share system audio\". A single window can't share sound.",
+          confirmLabel: "With sound",
+          cancelLabel: "Without sound",
+          closeValue: null,
+        });
+        if (answer === null) return; // closed: don't present
+        withAudio = answer;
+      }
+      if (room?.board) await eng.setRoom({ board: false });
+      const r = await eng.setScreen(true, { withAudio }).catch((e) => {
         if (e?.name !== "NotAllowedError") throw e;
+        return null;
       });
+      if (withAudio && r && !r.audio)
+        ui.toast("Your screen is shared, but without sound. To share sound: stop presenting, present again, and pick a Chrome tab (tick \"Also share tab audio\") or Entire screen (turn on \"Also share system audio\").", "info");
     });
   const toggleBoard = () =>
     act(async () => {
@@ -1029,7 +1046,7 @@ function Room({ data, user, isHost, media, onDone }) {
       main: presenting === "board" ? { type: "board", strokes: board.strokes } : presenting === "screen" ? { type: "track", track: eng.screen } : camOn ? { type: "track", track: eng.cam } : { type: "avatar", name: me?.name || user.name },
       corner: presenting && camOn ? eng.cam : null,
       tiles: spk.map((x) => ({ name: x.p?.name || "Student", track: x.p?.camOn ? x.peer?.video.getVideoTracks()[0] : null })),
-      audio: [eng.mic, ...others.filter((p) => p.canSpeak).map((p) => eng.peers.get(p.id)?.audio.getAudioTracks()[0])].filter(Boolean),
+      audio: [eng.mic, eng.screenAudio, ...others.filter((p) => p.canSpeak).map((p) => eng.peers.get(p.id)?.audio.getAudioTracks()[0])].filter(Boolean),
       people: others.map((p) => ({ id: p.id, name: p.name, role: p.role })),
     };
   }
@@ -1087,7 +1104,7 @@ function Room({ data, user, isHost, media, onDone }) {
                 {isHost && recState.warn && <span className="text-[#fdd663]">· upload slow, keep this tab open</span>}
               </span>
             )}
-            {presenting === "screen" && isHost && <span className="rounded-full bg-[#3c4043]/95 px-3 py-1.5 text-xs font-medium shadow">You are presenting to everyone</span>}
+            {presenting === "screen" && isHost && <span className="rounded-full bg-[#3c4043]/95 px-3 py-1.5 text-xs font-medium shadow">{eng.screenAudio ? "You are presenting to everyone, with sound" : "You are presenting to everyone"}</span>}
           </div>
           {endingSoon && (
             <div className="relative z-20 mx-auto mb-2 flex w-full max-w-2xl items-center gap-2 rounded-xl bg-[#3c4043] px-4 py-2.5 text-sm text-[#fdd663]">
@@ -1134,6 +1151,7 @@ function Room({ data, user, isHost, media, onDone }) {
 
           {isHost ? [...eng.peers.values()].map((p) => <AudioOut key={`${p.id}-${p.gen}`} stream={p.audio} />) : null}
           {!isHost && s && <AudioOut stream={s.teacherAudio} />}
+          {!isHost && s?.screenAudio && <AudioOut stream={s.screenAudio} />}
           {!isHost && s && speakers.map((uid, i) => (uid && uid !== user.id ? <AudioOut key={`${uid}-${eng.gen}`} stream={s.speakers[i].audio} /> : null))}
         </main>
 
