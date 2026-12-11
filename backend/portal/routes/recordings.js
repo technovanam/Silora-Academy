@@ -347,6 +347,9 @@ export async function finishAbandonedRecordings(meetingId) {
     const stillOn = room?.status === "live" && room.recording?.id === r.id;
     const tooLong = Date.now() - Date.parse(r.startedAt) > (MAX_HOURS + 1) * 3600000;
     if (stillOn && !tooLong && !meetingId) continue;
+    // The teacher's browser is still sending the last pieces (the class has just ended):
+    // let it finish – the 10-minute job saves the recording once the upload goes quiet
+    if (!tooLong && bucket.local && r.uploadUri && (await bucket.uploadActive(r.uploadUri, 60000))) continue;
     await finishRecording(r.id).catch((e) => console.error("finish recording failed", e.message));
     if (room?.recording?.id === r.id) {
       await roomRef(r.meetingId).update({ recording: null }).catch(() => {});

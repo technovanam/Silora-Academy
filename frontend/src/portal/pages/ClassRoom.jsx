@@ -19,7 +19,7 @@ import { Board } from "../lib/board.js";
 import { ClassRecorder } from "../lib/recorder.js";
 import { Dialog, Loading, Menu, Segmented, cx, useUi } from "../ui/index.jsx";
 import { homeFor } from "./AuthPages.jsx";
-import { AudioOut, SettingsDialog, SoundUnlock, VideoView } from "./classroom/media.jsx";
+import { AudioOut, PresentingBadge, SettingsDialog, SoundUnlock, VideoView } from "./classroom/media.jsx";
 import { BigAvatar, Stage, useActiveSpeaker } from "./classroom/Stage.jsx";
 import Whiteboard from "./classroom/Whiteboard.jsx";
 import { ChatPanel, FloatingReactions, HostControlsPanel, InfoPanel, PeoplePanel, REACTIONS, SidePanel, WaitingCard, useChat } from "./classroom/panels.jsx";
@@ -1104,7 +1104,7 @@ function Room({ data, user, isHost, media, onDone }) {
                 {isHost && recState.warn && <span className="text-[#fdd663]">· upload slow, keep this tab open</span>}
               </span>
             )}
-            {presenting === "screen" && isHost && <span className="rounded-full bg-[#3c4043]/95 px-3 py-1.5 text-xs font-medium shadow">{eng.screenAudio ? "You are presenting to everyone, with sound" : "You are presenting to everyone"}</span>}
+            {presenting === "screen" && isHost && <PresentingBadge track={eng.screenAudio} />}
           </div>
           {endingSoon && (
             <div className="relative z-20 mx-auto mb-2 flex w-full max-w-2xl items-center gap-2 rounded-xl bg-[#3c4043] px-4 py-2.5 text-sm text-[#fdd663]">
